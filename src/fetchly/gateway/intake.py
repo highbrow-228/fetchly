@@ -32,6 +32,9 @@ class LinkIntake:
         self._max_links = max_links
 
     async def __call__(self, message: Message) -> None:
+        if _from_other_bot(message):
+            return
+
         chat_id = message.chat.id
         if not await self._access.allows(chat_id):
             return
@@ -68,3 +71,10 @@ class LinkIntake:
 
             await self._queue.enqueue(job)
             self._metrics.enqueued.labels(link.platform.value).inc()
+
+
+def _from_other_bot(message: Message) -> bool:
+    # Anonymous admins and channels also post through a service bot, but have a sender_chat.
+    return (
+        message.from_user is not None and message.from_user.is_bot and message.sender_chat is None
+    )

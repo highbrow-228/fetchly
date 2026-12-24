@@ -10,6 +10,7 @@ from fetchly.cache import FileIdCache
 from fetchly.config import Settings
 from fetchly.db import ChatRepository, DownloadRepository, MediaRepository
 from fetchly.extractors import Workspace, build_registry
+from fetchly.fallback import build_helper
 from fetchly.queue import JobQueue, MessageTracker
 from fetchly.ratelimit import PlatformPauser, SendLimiter
 from fetchly.redis_client import create_redis
@@ -32,6 +33,8 @@ async def run(settings: Settings) -> None:
     downloads = DownloadRepository(sessions)
     workspace = Workspace(settings.shared_dir, settings.cookies_dir)
 
+    helper = build_helper(settings, redis, workspace)
+
     queue = JobQueue(
         redis,
         consumer=socket.gethostname(),
@@ -44,6 +47,7 @@ async def run(settings: Settings) -> None:
         cache=FileIdCache(redis, MediaRepository(sessions), settings.cache_ttl_seconds),
         pauser=PlatformPauser(redis, settings.pause_base_seconds, settings.pause_max_seconds),
         registry=build_registry(settings, workspace),
+        helper=helper,
         workspace=workspace,
         sender=MediaSender(
             bot,
@@ -106,6 +110,8 @@ async def run(settings: Settings) -> None:
                 tasks.create_task(consumer.run(stop))
     finally:
         await site.cleanup()
+        if helper is not None:
+            await helper.close()
         await bot.session.close()
         await redis.aclose()
         await engine.dispose()

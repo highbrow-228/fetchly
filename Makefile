@@ -1,6 +1,6 @@
 COMPOSE := docker compose
 
-.PHONY: up down logs lint migrate
+.PHONY: up down logs lint migrate helper-login
 
 up:
 	$(COMPOSE) up -d --build
@@ -18,3 +18,6 @@ lint:
 
 migrate:
 	$(COMPOSE) run --rm migrate
+
+helper-login:
+	$(COMPOSE) run --rm --no-deps worker uv run --no-sync python -m fetchly.fallback.login

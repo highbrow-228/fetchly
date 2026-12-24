@@ -13,6 +13,8 @@ class Settings(BaseSettings):
 
     # Telegram
     bot_token: str = Field(description="Bot token from @BotFather")
+    telegram_api_id: int = Field(description="Application id from https://my.telegram.org")
+    telegram_api_hash: str = Field(description="Application hash from https://my.telegram.org")
     webhook_secret: str = Field(
         description="Secret Telegram sends with every update; updates without it are rejected"
     )
@@ -119,6 +121,24 @@ class Settings(BaseSettings):
     pause_max_seconds: int = Field(description="Longest such pause, in seconds")
     maintenance_interval_seconds: int = Field(
         description="Seconds between cleanup runs (new DB partitions, leftover temp files)"
+    )
+
+    # Helper bot
+    helper_session: str = Field(
+        default="",
+        description="Session of the Telegram account that writes to the helper bot; empty = off",
+    )
+    helper_bot: str = Field(
+        default="uasaverbot",
+        description="Username of the bot that is asked for links the bot could not download",
+    )
+    helper_bot_instagram: str = Field(
+        default="instagramersbot",
+        description="Username of the bot asked for Instagram links when helper_bot fails too; "
+        "empty = nobody",
+    )
+    helper_timeout_seconds: int = Field(
+        default=90, description="Seconds to wait for each helper bot to answer with media"
     )
 
     # Paths

@@ -3,7 +3,7 @@ import contextlib
 import structlog
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import ReactionTypeEmoji, ReactionTypeUnion, ReplyParameters
+from aiogram.types import LinkPreviewOptions, ReactionTypeEmoji, ReactionTypeUnion, ReplyParameters
 from redis.exceptions import RedisError
 
 from fetchly.db import ChatRepository, DownloadRepository
@@ -76,6 +76,9 @@ class Reporter:
 
     async def _explain(self, job: Job, outcome: Outcome) -> None:
         text = FAILURE_TEXTS.get(outcome.result)
+        if outcome.helper_refusal:  # more specific than ours
+            text = f"Не вийшло. {outcome.helper_refusal}"
+
         if text is None:
             return
 
@@ -83,16 +86,20 @@ class Reporter:
             await self._bot.send_message(
                 job.chat_id,
                 text,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
                 reply_parameters=ReplyParameters(
                     message_id=job.message_id, allow_sending_without_reply=True
                 ),
             )
 
     async def _watch_login(self, job: Job, outcome: Outcome) -> None:
+        # Media from the helper bot says nothing about our cookies; our own failure does.
+        result = outcome.own_failure or outcome.result
+
         try:
-            if outcome.result == LoginRequiredError.result:
+            if result == LoginRequiredError.result:
                 await self._login_alert.refused(job.platform)
-            elif outcome.result == RESULT_OK and not outcome.from_cache:
+            elif result == RESULT_OK and not outcome.from_cache:
                 await self._login_alert.succeeded(job.platform)  # cookies work (or are not needed)
         except RedisError:
             log.exception("login_alert_failed", platform=job.platform.value)
