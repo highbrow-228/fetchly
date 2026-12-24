@@ -98,7 +98,11 @@ class Consumer:
                 ],
             )
 
-            return Outcome(result=error.result), error.retryable
+            # Refused by the helper bot as well: tell the user now instead of retrying.
+            return (
+                Outcome(result=error.result, helper_refusal=error.helper_refusal),
+                error.retryable and error.helper_refusal is None,
+            )
         except Exception as error:
             # Only the error type: messages may contain the link.
             log.warning(

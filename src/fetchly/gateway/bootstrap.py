@@ -1,3 +1,7 @@
+import asyncio
+import socket
+from urllib.parse import urlsplit
+
 import structlog
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError
@@ -29,5 +33,10 @@ async def leave_cloud_api(token: str, redis: Redis) -> None:
 
 
 async def register_webhook(bot: Bot, url: str, secret: str, updates: list[str]) -> None:
-    await bot.set_webhook(url, secret_token=secret, allowed_updates=updates)
+    # The Bot API server remembers the address behind the host name, and Docker may give
+    # the container a new one on restart; an explicit address replaces the old one.
+    host = urlsplit(url).hostname or ""
+    address = await asyncio.to_thread(socket.gethostbyname, host)
+
+    await bot.set_webhook(url, secret_token=secret, allowed_updates=updates, ip_address=address)
     log.info("webhook_registered")

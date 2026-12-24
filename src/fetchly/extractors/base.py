@@ -64,6 +64,9 @@ class ExtractionError(Exception):
         self.detail = detail
         # Errors of every tool tried for the link, this one included; filled by the registry.
         self.attempts: list[ExtractionError] = []
+        # Why the helper bot refused the link too, in its own words; None = it was not asked
+        # or did not say.
+        self.helper_refusal: str | None = None
 
 
 class ExtractionTimeoutError(ExtractionError):
