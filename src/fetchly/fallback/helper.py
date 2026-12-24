@@ -40,6 +40,7 @@ _CAPTION_ENTITIES = (
     types.MessageEntityItalic,
     types.MessageEntityTextUrl,
 )
+_HIDE_BUTTONS = ("приховати", "скрыть", "hide")
 
 
 class HelperError(Exception):
@@ -173,11 +174,10 @@ class HelperBot:
         if message.reply_to_msg_id is not None:
             return bool(message.reply_to_msg_id == question_id)
 
-        # Not a reply: an ad is a lone picture with buttons and without the helper's signature.
-        # Albums cannot have buttons.
+        # Not a reply: it may be an ad, unless it carries the helper's signature.
         signed = f"@{self.username}".lower() in (message.raw_text or "").lower()
 
-        return signed or not message.buttons
+        return signed or not _has_ad_buttons(message)
 
     async def _save(self, message: Any, path: Path) -> MediaItem:
         saved = await self._client.download_media(message, file=str(path))
@@ -276,6 +276,13 @@ def build_helper(settings: Settings, redis: Redis, workspace: Workspace) -> Help
     ]
 
     return HelperChain(client, bots)
+
+
+def _has_ad_buttons(message: Any) -> bool:
+    """Ads have a link button or a "hide" one; media may have its own, e.g. "uncompressed"."""
+    buttons = [button for row in message.buttons or [] for button in row]
+
+    return any(button.url or button.text.lower() in _HIDE_BUTTONS for button in buttons)
 
 
 def _refusal(history: list[Any], question_id: int) -> str | None:
