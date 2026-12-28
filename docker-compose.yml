@@ -1,11 +1,14 @@
 name: fetchly
 
+# Compose cannot read the settings, so it repeats their defaults
+# They must match src/fetchly/config.py
+
 x-app: &app
   image: fetchly-app
   build:
     context: .
     args:
-      SHARED_DIR: ${SHARED_DIR}
+      SHARED_DIR: ${SHARED_DIR:-/var/lib/fetchly/shared}
   env_file: .env
   restart: unless-stopped
 
@@ -23,17 +26,17 @@ services:
   postgres:
     image: postgres:17-alpine
     user: postgres
-    command: ["postgres", "-p", "${POSTGRES_PORT}"]
+    command: ["postgres", "-p", "${POSTGRES_PORT:-54329}"]
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_USER: ${POSTGRES_USER:-fetchly}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-      PGPORT: ${POSTGRES_PORT}
+      POSTGRES_DB: ${POSTGRES_DB:-fetchly}
+      PGPORT: ${POSTGRES_PORT:-54329}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      # TCP on purpose: the temporary init server listens on the socket only.
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p ${POSTGRES_PORT} -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      # TCP on purpose: the temporary init server listens on the socket only
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p ${POSTGRES_PORT:-54329} -U ${POSTGRES_USER:-fetchly} -d ${POSTGRES_DB:-fetchly}"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -45,7 +48,7 @@ services:
     command:
       - redis-server
       - --port
-      - "${REDIS_PORT}"
+      - "${REDIS_PORT:-63790}"
       - --requirepass
       - ${REDIS_PASSWORD}
       - --appendonly
@@ -55,7 +58,7 @@ services:
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -p ${REDIS_PORT} ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli -p ${REDIS_PORT:-63790} ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -66,10 +69,10 @@ services:
     build:
       context: docker/bot-api
       args:
-        SHARED_DIR: ${SHARED_DIR}
+        SHARED_DIR: ${SHARED_DIR:-/var/lib/fetchly/shared}
     command:
       - --local
-      - --http-port=${BOT_API_PORT}
+      - --http-port=${BOT_API_PORT:-18081}
       - --dir=/var/lib/telegram-bot-api
       - --temp-dir=/tmp/telegram-bot-api
     environment:
@@ -77,9 +80,9 @@ services:
       TELEGRAM_API_HASH: ${TELEGRAM_API_HASH}
     volumes:
       - bot-api-data:/var/lib/telegram-bot-api
-      - shared-media:${SHARED_DIR}
+      - shared-media:${SHARED_DIR:-/var/lib/fetchly/shared}
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 ${BOT_API_PORT}"]
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 ${BOT_API_PORT:-18081}"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -98,9 +101,9 @@ services:
     command: ["uv", "run", "--no-sync", "python", "-m", "fetchly.gateway"]
     depends_on: *app-depends
     ports:
-      - "127.0.0.1:${GATEWAY_METRICS_PORT}:${GATEWAY_METRICS_PORT}"
+      - "127.0.0.1:${GATEWAY_METRICS_PORT:-19090}:${GATEWAY_METRICS_PORT:-19090}"
     healthcheck:
-      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:${GATEWAY_METRICS_PORT}/healthz', timeout=3)"]
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:${GATEWAY_METRICS_PORT:-19090}/healthz', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -110,16 +113,17 @@ services:
     <<: *app
     command: ["sh", "docker/worker-entrypoint.sh"]
     depends_on: *app-depends
-    # Time to finish the jobs in progress after SIGTERM.
-    stop_grace_period: ${WORKER_STOP_GRACE_SECONDS}s
+    # Time to finish the jobs in progress after SIGTERM
+    stop_grace_period: ${WORKER_STOP_GRACE_SECONDS:-330}s
     ports:
-      # A host port range, so that every replica of a scaled worker gets its own.
-      - "127.0.0.1:${WORKER_METRICS_HOST_PORTS}:${WORKER_METRICS_PORT}"
+      # A host port range, so that every replica of a scaled worker gets its
+      # own
+      - "127.0.0.1:${WORKER_METRICS_HOST_PORTS:-19091-19110}:${WORKER_METRICS_PORT:-19091}"
     volumes:
-      - shared-media:${SHARED_DIR}
-      - ./cookies:${COOKIES_DIR}:ro
+      - shared-media:${SHARED_DIR:-/var/lib/fetchly/shared}
+      - ./cookies:${COOKIES_DIR:-/cookies}:ro
     healthcheck:
-      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:${WORKER_METRICS_PORT}/healthz', timeout=3)"]
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:${WORKER_METRICS_PORT:-19091}/healthz', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 5

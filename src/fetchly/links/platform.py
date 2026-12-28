@@ -1,17 +1,12 @@
-from enum import StrEnum
+# Standard library imports
+from typing import Optional
 from urllib.parse import urlsplit
 
+# Local imports
+from fetchly.links.enums import Platform
 
-class Platform(StrEnum):
-    TIKTOK = "tiktok"
-    INSTAGRAM = "instagram"
-    YOUTUBE = "youtube"
-    TWITTER = "twitter"
-    REDDIT = "reddit"
-    FACEBOOK = "facebook"
-
-
-# Exact hosts ("www." aside): other subdomains are redirectors, CDNs or unrelated services.
+# Exact hosts ("www." aside)
+# other subdomains are redirectors, CDNs or unrelated services
 _HOSTS: dict[str, Platform] = {
     "tiktok.com": Platform.TIKTOK,
     "m.tiktok.com": Platform.TIKTOK,
@@ -40,9 +35,9 @@ _HOSTS: dict[str, Platform] = {
 }
 
 
-def platform_for_host(host: str) -> Platform | None:
+def platform_for_host(host: str) -> Optional[Platform]:
     return _HOSTS.get(host.lower().rstrip(".").removeprefix("www."))
 
 
-def detect_platform(url: str) -> Platform | None:
+def detect_platform(url: str) -> Optional[Platform]:
     return platform_for_host(urlsplit(url).hostname or "")

@@ -1,8 +1,11 @@
+# Standard library imports
 import asyncio
 import contextlib
 
+# Third-party imports
 import structlog
 
+# Local imports
 from fetchly.db import DownloadRepository
 from fetchly.extractors import Workspace
 

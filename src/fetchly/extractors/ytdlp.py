@@ -1,25 +1,34 @@
+# Standard library imports
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
-from fetchly.extractors.base import (
-    MediaItem,
-    MediaKind,
-    MediaResult,
+# Local imports
+from fetchly.extractors.caption import build_caption
+from fetchly.extractors.enums import MediaKind
+from fetchly.extractors.errors import (
     MediaTooLargeError,
     MediaTooLongError,
     NoMediaError,
 )
-from fetchly.extractors.caption import build_caption
-from fetchly.extractors.options import VIDEO_EXTENSIONS, ExtractorOptions, failure
-from fetchly.extractors.process import ProcessOutput, run_process
+from fetchly.extractors.models import (
+    ExtractorOptions,
+    MediaItem,
+    MediaResult,
+    ProcessOutput,
+)
+from fetchly.extractors.options import VIDEO_EXTENSIONS, failure
+from fetchly.extractors.process import run_process
 from fetchly.extractors.workspace import Workspace
-from fetchly.links import Platform, detect_platform
+from fetchly.links import detect_platform
+from fetchly.links.enums import Platform
 
-# Only these extractors are loaded (no "generic"), so a post cannot hand the tool off
-# to another site.
-_EXTRACTORS = r"tiktok.*,vm\.tiktok,instagram.*,youtube.*,twitter.*,reddit,facebook.*"
+# Only these extractors are loaded, without "generic"
+# A post cannot hand the tool off to another site
+_EXTRACTORS = (
+    r"tiktok.*,vm\.tiktok,instagram.*,youtube.*,twitter.*,reddit,facebook.*"
+)
 _META_FILE = "meta.jsonl"
 _META_TEMPLATE = (
     "after_move:%(.{id,playlist_id,duration,width,height,vcodec,filepath,"
@@ -31,7 +40,9 @@ _META_TEMPLATE = (
 class YtDlpExtractor:
     name = "yt-dlp"
 
-    def __init__(self, options: ExtractorOptions, workspace: Workspace) -> None:
+    def __init__(
+        self, options: ExtractorOptions, workspace: Workspace
+    ) -> None:
         self._options = options
         self._workspace = workspace
 
@@ -56,7 +67,9 @@ class YtDlpExtractor:
             await self._workspace.discard(workdir)
             raise
 
-    async def _command(self, url: str, platform: Platform, workdir: Path) -> list[str]:
+    async def _command(
+        self, url: str, platform: Platform, workdir: Path
+    ) -> list[str]:
         options = self._options
 
         command = [
@@ -65,10 +78,12 @@ class YtDlpExtractor:
             "--use-extractors", _EXTRACTORS,
             "--no-playlist", "--playlist-items", f"1:{options.max_items}",
             "--paths", str(workdir), "--output", "%(autonumber)s.%(ext)s",
-            "--format-sort", f"res:{options.max_height},vcodec:h264,acodec:aac",
+            "--format-sort",
+            f"res:{options.max_height},vcodec:h264,acodec:aac",
             "--merge-output-format", "mp4", "--remux-video", "mp4",
             "--max-filesize", str(options.max_bytes),
-            "--match-filter", f"duration<=?{options.max_duration_seconds} & !is_live",
+            "--match-filter",
+            f"duration<=?{options.max_duration_seconds} & !is_live",
             "--print-to-file", _META_TEMPLATE, str(workdir / _META_FILE),
         ]  # fmt: skip
 
@@ -80,7 +95,9 @@ class YtDlpExtractor:
 
         return [*command, "--", url]
 
-    def _check(self, output: ProcessOutput, entries: list[dict[str, Any]]) -> None:
+    def _check(
+        self, output: ProcessOutput, entries: list[dict[str, Any]]
+    ) -> None:
         text = output.text
         if "larger than max-filesize" in text:
             raise MediaTooLargeError(self.name)
@@ -102,16 +119,20 @@ class YtDlpExtractor:
                 path=Path(entry["filepath"]),
                 width=entry.get("width"),
                 height=entry.get("height"),
-                duration=round(entry["duration"]) if entry.get("duration") else None,
+                duration=(
+                    round(entry["duration"]) if entry.get("duration") else None
+                ),
             )
             for entry in entries
-            # Sound alone is remuxed into an .mp4 too: the extension does not tell.
+            # Sound alone is remuxed into an .mp4 too
+            # the extension does not tell
             if Path(entry["filepath"]).suffix.lower() in VIDEO_EXTENSIONS
             and entry.get("vcodec") != "none"
         ]
 
         if not items:
-            raise NoMediaError(self.name)  # audio-only post, e.g. a photo slideshow
+            # An audio-only post, like a photo slideshow
+            raise NoMediaError(self.name)
 
         media_id = str(entries[0].get("playlist_id") or entries[0]["id"])
         caption = build_caption(platform, entries[0])
@@ -130,4 +151,8 @@ def _read_meta(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
 
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return [
+        json.loads(line)
+        for line in path.read_text().splitlines()
+        if line.strip()
+    ]

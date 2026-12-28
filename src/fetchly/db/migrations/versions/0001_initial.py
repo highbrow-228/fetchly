@@ -1,11 +1,15 @@
+# Standard library imports
+from typing import Optional
+
+# Third-party imports
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0001"
-down_revision: str | None = None
-branch_labels: str | None = None
-depends_on: str | None = None
+down_revision: Optional[str] = None
+branch_labels: Optional[str] = None
+depends_on: Optional[str] = None
 
 
 def upgrade() -> None:
@@ -14,10 +18,17 @@ def upgrade() -> None:
         sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=False),
         sa.Column("type", sa.String(16), nullable=False),
         sa.Column(
-            "added_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+            "added_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
         ),
-        sa.Column("is_active", sa.Boolean, nullable=False, server_default="true"),
-        sa.Column("settings", postgresql.JSONB, nullable=False, server_default="{}"),
+        sa.Column(
+            "is_active", sa.Boolean, nullable=False, server_default="true"
+        ),
+        sa.Column(
+            "settings", postgresql.JSONB, nullable=False, server_default="{}"
+        ),
     )
 
     op.create_table(
@@ -27,7 +38,10 @@ def upgrade() -> None:
         sa.Column("media_type", sa.String(16), nullable=False),
         sa.Column("items", postgresql.JSONB, nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
         ),
     )
 
@@ -43,7 +57,9 @@ def upgrade() -> None:
         ),
     )
 
-    op.create_index("ix_link_aliases_media", "link_aliases", ["platform", "media_id"])
+    op.create_index(
+        "ix_link_aliases_media", "link_aliases", ["platform", "media_id"]
+    )
 
     op.create_table(
         "downloads",
@@ -63,8 +79,11 @@ def upgrade() -> None:
         postgresql_partition_by="RANGE (created_at)",
     )
 
-    op.create_index("ix_downloads_chat", "downloads", ["chat_id", "created_at"])
-    # Monthly partitions are created by the worker; this one catches anything else.
+    op.create_index(
+        "ix_downloads_chat", "downloads", ["chat_id", "created_at"]
+    )
+    # Monthly partitions are created by the worker
+    # this one catches anything else
     op.execute("CREATE TABLE downloads_default PARTITION OF downloads DEFAULT")
 
 

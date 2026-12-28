@@ -21,7 +21,10 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "black>=24.8",
+    "isort>=5.13",
     "mypy>=1.11",
+    "pytest>=8.3",
     "ruff>=0.6",
 ]
 
@@ -32,15 +35,33 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/fetchly"]
 
+[tool.black]
+line-length = 79
+target-version = ["py312"]
+
+[tool.isort]
+profile = "black"
+line_length = 79
+src_paths = ["src"]
+import_heading_stdlib = "Standard library imports"
+import_heading_thirdparty = "Third-party imports"
+import_heading_firstparty = "Local imports"
+lines_after_imports = 2
+
 [tool.ruff]
-line-length = 100
+line-length = 79
 target-version = "py312"
 src = ["src"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF", "ASYNC", "PTH", "RET", "TID", "PL"]
-# RUF001: bot texts are Ukrainian. PLR0913: dependencies are passed explicitly.
-ignore = ["PLR2004", "PLR0913", "RUF001"]
+select = ["E", "F", "W", "N", "UP", "B", "A", "C4", "SIM", "RUF", "ASYNC", "PTH", "RET", "TID", "PL"]
+# RUF001: bot texts are Ukrainian
+# PLR0913: dependencies are passed explicitly
+# UP007, UP045: Optional[X] is the house style
+ignore = ["PLR2004", "PLR0913", "RUF001", "UP007", "UP045"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.mypy]
 python_version = "3.12"

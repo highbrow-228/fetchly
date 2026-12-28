@@ -1,17 +1,17 @@
-from fetchly.extractors.base import (
+# Local imports
+from fetchly.extractors.base import Extractor
+from fetchly.extractors.enums import MediaKind
+from fetchly.extractors.errors import (
     ExtractionError,
     ExtractionTimeoutError,
-    Extractor,
     LoginRequiredError,
-    MediaItem,
-    MediaKind,
-    MediaResult,
     MediaTooLargeError,
     MediaTooLongError,
     NoMediaError,
     PlatformBlockedError,
     PlatformPausedError,
 )
+from fetchly.extractors.models import MediaItem, MediaResult
 from fetchly.extractors.registry import ExtractorRegistry, build_registry
 from fetchly.extractors.workspace import Workspace
 

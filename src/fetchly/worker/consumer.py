@@ -1,23 +1,40 @@
+# Standard library imports
 import asyncio
+from typing import Optional
 
+# Third-party imports
 import structlog
-from aiogram.exceptions import TelegramBadRequest, TelegramEntityTooLarge, TelegramForbiddenError
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramEntityTooLarge,
+    TelegramForbiddenError,
+)
 from redis.exceptions import RedisError
 
-from fetchly.extractors import ExtractionError
-from fetchly.queue import Delivery, JobQueue
-from fetchly.worker.processor import JobProcessor, Outcome
+# Local imports
+from fetchly.extractors.enums import Result
+from fetchly.extractors.errors import ExtractionError
+from fetchly.queue import JobQueue
+from fetchly.queue.models import Delivery
+from fetchly.worker.errors import SendError
+from fetchly.worker.models import Outcome
+from fetchly.worker.processor import JobProcessor
 from fetchly.worker.reporter import Reporter
-from fetchly.worker.sender import SendError
 
 log = structlog.stdlib.get_logger(__name__)
 
-RESULT_ERROR = "error"
-# How long a failed job waits before its 2nd, 3rd, 4th... try (the last value repeats):
-# what a platform refuses now it often gives a little later.
+# Seconds a failed job waits before its 2nd, 3rd and 4th try
+# The last value repeats for later tries
+# What a platform refuses now it often gives a little later
 _RETRY_DELAYS_SECONDS = (10, 60, 300)
-# Telegram refused the message itself: downloading everything again changes nothing.
-_PERMANENT_ERRORS = (TelegramBadRequest, TelegramForbiddenError, TelegramEntityTooLarge, SendError)
+# Telegram refused the message itself
+# downloading everything again changes nothing
+_PERMANENT_ERRORS = (
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramEntityTooLarge,
+    SendError,
+)
 
 
 class Consumer:
@@ -39,7 +56,9 @@ class Consumer:
         self._idle_seconds = idle_seconds
 
     async def run(self, stop: asyncio.Event) -> None:
-        """Process jobs one at a time until asked to stop; the current job is finished."""
+        """Process jobs one at a time until asked to stop; the current job is
+        finished.
+        """
         while not stop.is_set():
             try:
                 delivery = await self._queue.next()
@@ -49,14 +68,18 @@ class Consumer:
                 log.exception("queue_unavailable")
                 await asyncio.sleep(self._idle_seconds)
             except Exception as error:
-                # One bad job must not take the worker down. Only the type, as in _attempt.
+                # One bad job must not take the worker down
+                # Only the type is logged, as in _attempt
                 log.error("consumer_error", error=type(error).__name__)
                 await asyncio.sleep(self._idle_seconds)
 
     async def _handle(self, delivery: Delivery) -> None:
-        if delivery.attempt > self._max_attempts:  # keeps crashing its workers
+        # A job past the limit keeps crashing its workers
+        if delivery.attempt > self._max_attempts:
             await self._queue.bury(delivery)
-            await self._reporter.report(delivery.job, Outcome(result=RESULT_ERROR))
+            await self._reporter.report(
+                delivery.job, Outcome(result=Result.ERROR)
+            )
 
             return
 
@@ -68,7 +91,9 @@ class Consumer:
             heartbeat.cancel()
 
         if retryable and delivery.attempt < self._max_attempts:
-            delay = _RETRY_DELAYS_SECONDS[min(delivery.attempt, len(_RETRY_DELAYS_SECONDS)) - 1]
+            delay = _RETRY_DELAYS_SECONDS[
+                min(delivery.attempt, len(_RETRY_DELAYS_SECONDS)) - 1
+            ]
             await self._queue.retry(delivery, delay)
             return
 
@@ -80,7 +105,9 @@ class Consumer:
         await self._reporter.report(delivery.job, outcome)
 
     async def _attempt(self, delivery: Delivery) -> tuple[Outcome, bool]:
-        """Run the job. Returns its outcome and whether a failure is worth retrying."""
+        """Run the job. Returns its outcome and whether a failure is worth
+        retrying.
+        """
         job = delivery.job
 
         try:
@@ -102,8 +129,9 @@ class Consumer:
                 ],
             )
 
-            # A refusal from the helper bots does not end the job: what is refused now
-            # may be there on a later attempt, and the bots are asked again then.
+            # A refusal from the helper bots does not end the job
+            # What is refused now may be there on a later attempt
+            # The bots are asked again then
             return (
                 Outcome(
                     result=error.result,
@@ -113,7 +141,8 @@ class Consumer:
                 error.retryable,
             )
         except Exception as error:
-            # Only the error type: messages may contain the link.
+            # Only the error type is logged
+            # Messages may contain the link
             log.warning(
                 "job_error",
                 chat_id=job.chat_id,
@@ -122,7 +151,7 @@ class Consumer:
             )
 
             return (
-                Outcome(result=RESULT_ERROR, detail=type(error).__name__),
+                Outcome(result=Result.ERROR, detail=type(error).__name__),
                 not isinstance(error, _PERMANENT_ERRORS),
             )
 
@@ -136,7 +165,7 @@ class Consumer:
                 log.warning("heartbeat_failed")
 
 
-def _detail(error: ExtractionError) -> str | None:
+def _detail(error: ExtractionError) -> Optional[str]:
     """What every tool said about the link, one line per tool."""
     lines = [
         f"{attempt.tool}: {attempt.detail}"

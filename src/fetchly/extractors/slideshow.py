@@ -1,26 +1,37 @@
+# Standard library imports
 from pathlib import Path
+from typing import Optional
 
-from fetchly.extractors.base import MediaItem, MediaKind
+# Local imports
+from fetchly.extractors.enums import MediaKind
+from fetchly.extractors.models import MediaItem
 from fetchly.extractors.probe import probe_video
 from fetchly.extractors.process import run_process
 
 AUDIO_EXTENSIONS = frozenset({".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav"})
-# How long each photo stays on screen, in seconds.
+# How long each photo stays on screen, in seconds
 _SLIDE_SECONDS = 3
 _FPS = 25
-# Longest side of the video in pixels: stills gain nothing from more.
+# Longest side of the video in pixels
+# stills gain nothing from more
 _MAX_SIDE = 1280
 _FILE_NAME = "slideshow.mp4"
 _ROUND_FILE_NAME = "round.mp4"
 
 
 async def build_slideshow(
-    photos: list[Path], audio: Path, *, max_seconds: int, timeout_seconds: float
-) -> MediaItem | None:
-    """Make one video of the photos with the audio as its sound, the way the app plays the post.
+    photos: list[Path],
+    audio: Path,
+    *,
+    max_seconds: int,
+    timeout_seconds: float,
+) -> Optional[MediaItem]:
+    """Make one video of the photos with the audio as its sound, the way the
+    app plays the post.
 
-    The video lasts as long as the audio (at least one round of the photos, at most
-    `max_seconds`); photos and sound repeat to fill it. None = ffmpeg could not make it.
+    The video lasts as long as the audio (at least one round of the photos, at
+    most `max_seconds`); photos and sound repeat to fill it. None = ffmpeg
+    could not make it.
     """
     first = await probe_video(photos[0], timeout_seconds)
     sound = await probe_video(audio, timeout_seconds)
@@ -33,8 +44,9 @@ async def build_slideshow(
     target = audio.with_name(_FILE_NAME)
     one_round = audio.with_name(_ROUND_FILE_NAME)
 
-    # In two steps, so that the round is encoded once however long the sound is:
-    # one round of the photos without sound (each photo decoded once, then repeated)...
+    # Two steps, so the round is encoded once however long the sound is
+    # First one round of the photos without sound
+    # Each photo is decoded once and its frame repeated
     command = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
     for photo in photos:
         command += ["-i", str(photo)]
@@ -42,7 +54,8 @@ async def build_slideshow(
     command += [
         "-filter_complex", _filter(len(photos), width, height),
         "-map", "[v]", "-frames:v", str(round_seconds * _FPS),
-        "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage",
+        "-pix_fmt", "yuv420p",
         str(one_round),
     ]  # fmt: skip
 
@@ -50,7 +63,7 @@ async def build_slideshow(
     if output.returncode != 0 or not one_round.is_file():
         return None
 
-    # ...then the round and the sound, each repeated, cut at the wanted length.
+    # Then the round and the sound, each repeated, cut at the wanted length
     command = [
         "ffmpeg", "-v", "error", "-nostdin", "-y",
         "-stream_loop", "-1", "-i", str(one_round),
@@ -67,15 +80,21 @@ async def build_slideshow(
         return None
 
     return MediaItem(
-        kind=MediaKind.VIDEO, path=target, width=width, height=height, duration=seconds
+        kind=MediaKind.VIDEO,
+        path=target,
+        width=width,
+        height=height,
+        duration=seconds,
     )
 
 
 def _frame_size(width: int, height: int) -> tuple[int, int]:
-    """Size of the first photo, shrunk to fit _MAX_SIDE; even, as H.264 needs."""
+    """Size of the first photo within _MAX_SIDE; even, as H.264 needs."""
     scale = min(1, _MAX_SIDE / max(width, height))
 
-    return max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2)
+    return max(2, round(width * scale / 2) * 2), max(
+        2, round(height * scale / 2) * 2
+    )
 
 
 def _filter(count: int, width: int, height: int) -> str:
@@ -84,8 +103,9 @@ def _filter(count: int, width: int, height: int) -> str:
     fit = (
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
-        # The one frame of the photo, repeated for the time of its slide.
-        f"loop=loop={frames - 1}:size=1:start=0,setpts=N/({_FPS}*TB),fps={_FPS}"
+        # The one frame of the photo, repeated for the time of its slide
+        f"loop=loop={frames - 1}:size=1:start=0,"
+        f"setpts=N/({_FPS}*TB),fps={_FPS}"
     )
     slides = "".join(f"[{index}:v]{fit}[s{index}];" for index in range(count))
     inputs = "".join(f"[s{index}]" for index in range(count))

@@ -1,11 +1,14 @@
+# Standard library imports
 import asyncio
 
+# Third-party imports
 from alembic import context
 from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+# Local imports
 from fetchly.config import Settings
-from fetchly.db.models import Base
+from fetchly.db.tables import Base
 
 
 def _run(connection: Connection) -> None:

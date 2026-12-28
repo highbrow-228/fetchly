@@ -1,10 +1,14 @@
+# Standard library imports
+from typing import Optional
+
+# Third-party imports
 from aiogram import Bot
 from aiogram.enums import ChatMemberStatus
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import ChatMemberRestricted
 from redis.asyncio import Redis
 
-# How long the answer "is a trusted user in this chat" is remembered.
+# How long the answer "is a trusted user in this chat" is remembered
 PRESENCE_TTL_SECONDS = 600
 _ABSENT = (ChatMemberStatus.LEFT, ChatMemberStatus.KICKED)
 
@@ -21,7 +25,7 @@ class ChatAccess:
         bot: Bot,
         redis: Redis,
         *,
-        allowed_chats: frozenset[int] | None,
+        allowed_chats: Optional[frozenset[int]],
         trusted_users: frozenset[int],
     ) -> None:
         self._bot = bot
@@ -50,7 +54,10 @@ class ChatAccess:
         for user_id in self._trusted_users:
             try:
                 member = await self._bot.get_chat_member(chat_id, user_id)
-            except TelegramAPIError:  # Telegram does not know this user in this chat
+            except (
+                TelegramAPIError
+                # Telegram does not know this user in this chat
+            ):
                 continue
 
             if isinstance(member, ChatMemberRestricted):

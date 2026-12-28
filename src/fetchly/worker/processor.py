@@ -1,73 +1,49 @@
+# Standard library imports
 import contextlib
 import hashlib
 import time
+from typing import Optional
 
+# Third-party imports
 import structlog
 from aiogram.exceptions import TelegramBadRequest
-from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from fetchly.cache import CachedItem, FileIdCache
-from fetchly.extractors import (
+# Local imports
+from fetchly.cache import FileIdCache
+from fetchly.cache.models import CachedItem
+from fetchly.extractors import ExtractorRegistry, Workspace
+from fetchly.extractors.enums import Result
+from fetchly.extractors.errors import (
     ExtractionError,
-    ExtractorRegistry,
-    MediaResult,
     MediaTooLargeError,
     MediaTooLongError,
     PlatformBlockedError,
     PlatformPausedError,
-    Workspace,
 )
-from fetchly.fallback import HelperChain, HelperError, HelperRefusedError
-from fetchly.queue import Job
+from fetchly.extractors.models import MediaResult
+from fetchly.fallback import HelperChain
+from fetchly.fallback.errors import (
+    HelperError,
+    HelperLoggedOutError,
+    HelperRefusedError,
+)
+from fetchly.queue.models import Job
 from fetchly.ratelimit import PlatformPauser
 from fetchly.telemetry import Metrics
-from fetchly.worker.sender import MediaSender, Outgoing
+from fetchly.worker.errors import LockTimeoutError
+from fetchly.worker.models import Outcome, Outgoing
+from fetchly.worker.sender import MediaSender
 
 log = structlog.stdlib.get_logger(__name__)
 
-RESULT_OK = "ok"
-# Telegram's words for a file_id it no longer accepts (other 400s are about the chat).
+# Telegram's words for a file_id it no longer accepts
+# Other 400s are about the chat
 _STALE_FILE_ID_MARKERS = ("file identifier", "file reference", "file_id")
-# The owner's own limits: another bot must not be a way around them.
+# The owner's own limits
+# another bot must not be a way around them
 _LIMIT_ERRORS = (MediaTooLargeError, MediaTooLongError)
-
-
-class LockTimeoutError(Exception):
-    """Another worker held the link lock for too long."""
-
-
-class Outcome(BaseModel, frozen=True):
-    result: str = Field(
-        description="How the job ended, e.g. ok, error, no_media; goes to logs, metrics and the DB"
-    )
-    from_cache: bool = Field(
-        default=False, description="True if the media was sent from the cache, without downloading"
-    )
-    own_failure: str | None = Field(
-        default=None,
-        description="Why our own tools failed when the helper bot delivered the media instead; "
-        "None = the helper bot was not needed",
-    )
-    helper_refusal: str | None = Field(
-        default=None,
-        description="Text the helper bot answered instead of media, shown to the user; "
-        "None = no such answer",
-    )
-    detail: str | None = Field(
-        default=None,
-        description="What went wrong in the tools' own words, without links, shown to the user; "
-        "None = nothing to add to the result",
-    )
-    duration_ms: int = Field(
-        default=0,
-        description="How long the download took, in milliseconds; 0 if nothing was downloaded",
-    )
-    size_bytes: int = Field(
-        default=0,
-        description="Total size of the downloaded files, in bytes; 0 if nothing was downloaded",
-    )
 
 
 class JobProcessor:
@@ -78,7 +54,7 @@ class JobProcessor:
         cache: FileIdCache,
         pauser: PlatformPauser,
         registry: ExtractorRegistry,
-        helper: HelperChain | None,
+        helper: Optional[HelperChain],
         workspace: Workspace,
         sender: MediaSender,
         metrics: Metrics,
@@ -100,23 +76,28 @@ class JobProcessor:
 
     async def process(self, job: Job) -> Outcome:
         if await self._send_cached(job):
-            return Outcome(result=RESULT_OK, from_cache=True)
+            return Outcome(result=Result.OK, from_cache=True)
 
         lock = self._redis.lock(
-            _lock_name(job.url), timeout=self._lock_ttl, blocking_timeout=self._lock_wait
+            _lock_name(job.url),
+            timeout=self._lock_ttl,
+            blocking_timeout=self._lock_wait,
         )
 
         if not await lock.acquire():
             raise LockTimeoutError
 
         try:
-            # Whoever held the lock before us has probably filled the cache.
+            # Whoever held the lock before us has probably filled the cache
             if await self._send_cached(job):
-                return Outcome(result=RESULT_OK, from_cache=True)
+                return Outcome(result=Result.OK, from_cache=True)
 
             return await self._download_and_send(job)
         finally:
-            with contextlib.suppress(RedisError):  # the job is done either way; the lock expires
+            with contextlib.suppress(
+                RedisError
+                # The job is done either way and the lock expires
+            ):
                 await lock.release()
 
     async def _send_cached(self, job: Job) -> bool:
@@ -126,13 +107,19 @@ class JobProcessor:
 
         try:
             await self._sender.send(
-                job, [Outgoing.from_cache(item) for item in cached.items], cached.caption
+                job,
+                [Outgoing.from_cache(item) for item in cached.items],
+                cached.caption,
             )
         except TelegramBadRequest as error:
-            if not any(marker in error.message.lower() for marker in _STALE_FILE_ID_MARKERS):
+            if not any(
+                marker in error.message.lower()
+                for marker in _STALE_FILE_ID_MARKERS
+            ):
                 raise
 
-            await self._cache.forget(job.url)  # download it again instead
+            # Download it again instead
+            await self._cache.forget(job.url)
 
             return False
 
@@ -142,17 +129,24 @@ class JobProcessor:
         started = time.monotonic()
         media, own_failure = await self._download_or_ask(job)
         elapsed = time.monotonic() - started
-        self._metrics.download_seconds.labels(job.platform.value, media.extractor).observe(elapsed)
+        self._metrics.download_seconds.labels(
+            job.platform.value, media.extractor
+        ).observe(elapsed)
 
         try:
             size = media.size_bytes
 
-            # The tools' own size limit does not see streamed formats (HLS/DASH).
-            if any(item.path.stat().st_size > self._max_bytes for item in media.items):
+            # The tools' own size limit does not see HLS and DASH streams
+            if any(
+                item.path.stat().st_size > self._max_bytes
+                for item in media.items
+            ):
                 raise MediaTooLargeError(media.extractor)
 
             sent = await self._sender.send(
-                job, [Outgoing.from_file(item) for item in media.items], media.caption
+                job,
+                [Outgoing.from_file(item) for item in media.items],
+                media.caption,
             )
         finally:
             await self._workspace.discard(media.workdir)
@@ -160,13 +154,15 @@ class JobProcessor:
         await self._remember(job, media, sent)
 
         return Outcome(
-            result=RESULT_OK,
+            result=Result.OK,
             own_failure=own_failure,
             duration_ms=round(elapsed * 1000),
             size_bytes=size,
         )
 
-    async def _download_or_ask(self, job: Job) -> tuple[MediaResult, str | None]:
+    async def _download_or_ask(
+        self, job: Job
+    ) -> tuple[MediaResult, Optional[Result]]:
         """Download the link; if that fails, get it from the helper bot.
 
         Returns the media and, when it came from the helper, our own failure.
@@ -180,7 +176,9 @@ class JobProcessor:
 
             return media, error.result
 
-    async def _ask_helper(self, job: Job, error: ExtractionError) -> MediaResult | None:
+    async def _ask_helper(
+        self, job: Job, error: ExtractionError
+    ) -> Optional[MediaResult]:
         if self._helper is None or isinstance(error, _LIMIT_ERRORS):
             return None
 
@@ -188,14 +186,22 @@ class JobProcessor:
 
         try:
             media = await self._helper.fetch(job)
+        except HelperLoggedOutError:
+            # The feature is off until an account logs in, not a failure
+            return None
         except HelperError as failure:
             if isinstance(failure, HelperRefusedError):
                 error.helper_refusal = failure.text
 
             log.warning("helper_failed", platform=platform, error=str(failure))
         except Exception as failure:
-            # Our own error is the one to report. Only the type: messages may contain the link.
-            log.warning("helper_failed", platform=platform, error=type(failure).__name__)
+            # Our own error is the one to report
+            # Only the type is logged, messages may contain the link
+            log.warning(
+                "helper_failed",
+                platform=platform,
+                error=type(failure).__name__,
+            )
         else:
             log.info(
                 "helper_delivered",
@@ -217,7 +223,9 @@ class JobProcessor:
         except PlatformBlockedError:
             seconds = await self._pauser.block(job.platform)
             self._metrics.blocks.labels(job.platform.value).inc()
-            log.warning("platform_paused", platform=job.platform.value, seconds=seconds)
+            log.warning(
+                "platform_paused", platform=job.platform.value, seconds=seconds
+            )
 
             raise
 
@@ -225,10 +233,15 @@ class JobProcessor:
 
         return media
 
-    async def _remember(self, job: Job, media: MediaResult, sent: list[CachedItem]) -> None:
-        # The media is already in the chat: a cache failure must not trigger a resend.
+    async def _remember(
+        self, job: Job, media: MediaResult, sent: list[CachedItem]
+    ) -> None:
+        # The media is already in the chat
+        # a cache failure must not trigger a resend
         try:
-            await self._cache.put(job.url, job.platform, media.media_id, sent, media.caption)
+            await self._cache.put(
+                job.url, job.platform, media.media_id, sent, media.caption
+            )
         except Exception:
             log.exception("cache_write_failed", platform=job.platform.value)
 

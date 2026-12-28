@@ -1,10 +1,14 @@
+# Standard library imports
+from typing import Optional
+
+# Third-party imports
 import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0002"
-down_revision: str | None = "0001"
-branch_labels: str | None = None
-depends_on: str | None = None
+down_revision: Optional[str] = "0001"
+branch_labels: Optional[str] = None
+depends_on: Optional[str] = None
 
 
 def upgrade() -> None:

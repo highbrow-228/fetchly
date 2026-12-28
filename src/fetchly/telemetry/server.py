@@ -1,19 +1,26 @@
+# Standard library imports
 from collections.abc import Awaitable, Callable
 
+# Third-party imports
 from aiohttp import web
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+# Local imports
 from fetchly.telemetry.metrics import Metrics
 
 BeforeScrape = Callable[[], Awaitable[None]]
 
 
-def add_telemetry_routes(app: web.Application, metrics: Metrics, refresh: BeforeScrape) -> None:
+def add_telemetry_routes(
+    app: web.Application, metrics: Metrics, refresh: BeforeScrape
+) -> None:
     async def scrape(_: web.Request) -> web.Response:
         await refresh()
         body = generate_latest(metrics.registry)
 
-        return web.Response(body=body, headers={"Content-Type": CONTENT_TYPE_LATEST})
+        return web.Response(
+            body=body, headers={"Content-Type": CONTENT_TYPE_LATEST}
+        )
 
     async def health(_: web.Request) -> web.Response:
         return web.Response(text="ok")

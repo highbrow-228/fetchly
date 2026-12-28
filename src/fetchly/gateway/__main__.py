@@ -1,10 +1,13 @@
+# Standard library imports
 import asyncio
 import signal
 import socket
 
+# Third-party imports
 from aiohttp import web
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+# Local imports
 from fetchly.botapi import create_bot
 from fetchly.config import Settings
 from fetchly.db import ChatRepository, DownloadRepository
@@ -44,7 +47,9 @@ async def run(settings: Settings) -> None:
         ),
         queue,
         MessageTracker(redis, settings.job_state_ttl_seconds),
-        IntakeLimiter(redis, settings.user_rate_per_minute, settings.chat_rate_per_minute),
+        IntakeLimiter(
+            redis, settings.user_rate_per_minute, settings.chat_rate_per_minute
+        ),
         metrics,
         max_links=settings.max_links_per_message,
     )
@@ -71,7 +76,8 @@ async def run(settings: Settings) -> None:
 
     await queue.ensure_group()
     webhook_site = await start_site(
-        build_webhook_app(dispatcher, bot, settings.webhook_secret), settings.gateway_port
+        build_webhook_app(dispatcher, bot, settings.webhook_secret),
+        settings.gateway_port,
     )
     telemetry_site = await start_site(telemetry, settings.gateway_metrics_port)
 

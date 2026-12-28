@@ -1,10 +1,13 @@
+# Standard library imports
 import asyncio
 import shutil
 import tempfile
 import time
 from pathlib import Path
+from typing import Optional
 
-from fetchly.links import Platform
+# Local imports
+from fetchly.links.enums import Platform
 
 _PREFIX = "job-"
 
@@ -17,25 +20,36 @@ class Workspace:
     async def create(self) -> Path:
         return await asyncio.to_thread(self._create)
 
-    async def cookies(self, platform: Platform, workdir: Path) -> Path | None:
-        """Private copy of the platform cookie file (tools rewrite it), if one exists."""
+    async def cookies(
+        self, platform: Platform, workdir: Path
+    ) -> Optional[Path]:
+        """Private copy of the platform cookie file (tools rewrite it), if one
+        exists.
+        """
         return await asyncio.to_thread(self._copy_cookies, platform, workdir)
 
     async def discard(self, workdir: Path) -> None:
         await asyncio.to_thread(shutil.rmtree, workdir, True)
 
     async def purge_stale(self, max_age_seconds: int) -> None:
-        """Remove directories left behind by workers that were killed mid-download."""
+        """Remove directories left behind by workers that were killed
+        mid-download.
+        """
         await asyncio.to_thread(self._purge, time.time() - max_age_seconds)
 
     def _create(self) -> Path:
         self._root.mkdir(parents=True, exist_ok=True)
         workdir = Path(tempfile.mkdtemp(prefix=_PREFIX, dir=self._root))
-        workdir.chmod(0o755)  # the Bot API server runs as another user and must read it
+        workdir.chmod(
+            0o755
+            # The Bot API server runs as another user and must read it
+        )
 
         return workdir
 
-    def _copy_cookies(self, platform: Platform, workdir: Path) -> Path | None:
+    def _copy_cookies(
+        self, platform: Platform, workdir: Path
+    ) -> Optional[Path]:
         source = self._cookies_dir / f"{platform.value}.txt"
         if not source.is_file():
             return None
