@@ -42,6 +42,9 @@ TRANSIENT_MARKERS = (
     "connection",
     "temporary failure",
     "http error 5",
+    # TikTok says these about deleted posts, but also about fresh ones that open a minute later.
+    "ip address is blocked",
+    "post not available",
 )
 _URL = re.compile(r"\S*://\S*")
 # Longest error text kept for the log, in characters.
@@ -83,11 +86,11 @@ def _failure_type(returncode: int, errors: str) -> type[ExtractionError]:
     if _has_marker(errors, LOGIN_MARKERS):
         return LoginRequiredError
 
-    if returncode == 0:
-        return NoMediaError
-
     if returncode < 0 or _has_marker(errors, TRANSIENT_MARKERS):  # killed, or network
         return ExtractionError
+
+    if returncode == 0:
+        return NoMediaError
 
     return ExtractionFailedError
 

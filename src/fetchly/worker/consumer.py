@@ -13,6 +13,9 @@ from fetchly.worker.sender import SendError
 log = structlog.stdlib.get_logger(__name__)
 
 RESULT_ERROR = "error"
+# How long a failed job waits before its 2nd, 3rd, 4th... try (the last value repeats):
+# what a platform refuses now it often gives a little later.
+_RETRY_DELAYS_SECONDS = (10, 60, 300)
 # Telegram refused the message itself: downloading everything again changes nothing.
 _PERMANENT_ERRORS = (TelegramBadRequest, TelegramForbiddenError, TelegramEntityTooLarge, SendError)
 
@@ -65,7 +68,8 @@ class Consumer:
             heartbeat.cancel()
 
         if retryable and delivery.attempt < self._max_attempts:
-            await self._queue.retry(delivery)
+            delay = _RETRY_DELAYS_SECONDS[min(delivery.attempt, len(_RETRY_DELAYS_SECONDS)) - 1]
+            await self._queue.retry(delivery, delay)
             return
 
         if retryable:
@@ -100,7 +104,11 @@ class Consumer:
 
             # Refused by the helper bot as well: tell the user now instead of retrying.
             return (
-                Outcome(result=error.result, helper_refusal=error.helper_refusal),
+                Outcome(
+                    result=error.result,
+                    helper_refusal=error.helper_refusal,
+                    detail=_detail(error),
+                ),
                 error.retryable and error.helper_refusal is None,
             )
         except Exception as error:
@@ -112,7 +120,10 @@ class Consumer:
                 error=type(error).__name__,
             )
 
-            return Outcome(result=RESULT_ERROR), not isinstance(error, _PERMANENT_ERRORS)
+            return (
+                Outcome(result=RESULT_ERROR, detail=type(error).__name__),
+                not isinstance(error, _PERMANENT_ERRORS),
+            )
 
     async def _beat(self, delivery: Delivery) -> None:
         while True:
@@ -122,3 +133,14 @@ class Consumer:
                 await self._queue.heartbeat(delivery)
             except RedisError:
                 log.warning("heartbeat_failed")
+
+
+def _detail(error: ExtractionError) -> str | None:
+    """What every tool said about the link, one line per tool."""
+    lines = [
+        f"{attempt.tool}: {attempt.detail}"
+        for attempt in error.attempts or [error]
+        if attempt.detail
+    ]
+
+    return "\n".join(lines) or None

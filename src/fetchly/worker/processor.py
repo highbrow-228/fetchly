@@ -55,6 +55,11 @@ class Outcome(BaseModel, frozen=True):
         description="Text the helper bot answered instead of media, shown to the user; "
         "None = no such answer",
     )
+    detail: str | None = Field(
+        default=None,
+        description="What went wrong in the tools' own words, without links, shown to the user; "
+        "None = nothing to add to the result",
+    )
     duration_ms: int = Field(
         default=0,
         description="How long the download took, in milliseconds; 0 if nothing was downloaded",

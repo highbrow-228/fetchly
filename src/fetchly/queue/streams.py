@@ -1,3 +1,5 @@
+import json
+import time
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -9,6 +11,23 @@ from fetchly.queue.job import Job
 STREAM = "fetchly:jobs"
 DEAD_STREAM = "fetchly:jobs:dead"
 GROUP = "workers"
+# Jobs waiting for their next try: a sorted set of "<entry id>|<fields as JSON>" by due time.
+DELAYED = "fetchly:jobs:delayed"
+# Moves the jobs that are due back to the stream; atomic, so two workers never move the same one.
+_PROMOTE = """
+local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, 100)
+for _, member in ipairs(due) do
+    redis.call('ZREM', KEYS[1], member)
+    local fields = cjson.decode(string.sub(member, string.find(member, '|', 1, true) + 1))
+    local args = {}
+    for name, value in pairs(fields) do
+        args[#args + 1] = name
+        args[#args + 1] = value
+    end
+    redis.call('XADD', KEYS[2], '*', unpack(args))
+end
+return #due
+"""
 
 
 class Delivery(BaseModel, frozen=True):
@@ -30,6 +49,7 @@ class JobQueue:
         self._consumer = consumer
         self._claim_idle_ms = claim_idle_ms
         self._block_ms = block_ms
+        self._promote = redis.register_script(_PROMOTE)
 
     async def ensure_group(self) -> None:
         try:
@@ -43,6 +63,8 @@ class JobQueue:
 
     async def next(self) -> Delivery | None:
         """Take an abandoned job if there is one, otherwise wait for a new one."""
+        await self._promote(keys=[DELAYED, STREAM], args=[time.time()])
+
         return await self._claim_stale() or await self._read_new()
 
     async def heartbeat(self, delivery: Delivery) -> None:
@@ -55,14 +77,22 @@ class JobQueue:
             pipe.xdel(STREAM, delivery.id)
             await pipe.execute()
 
-    async def retry(self, delivery: Delivery) -> None:
-        await self._move(delivery.id, STREAM, delivery.job.next_attempt().to_fields())
+    async def retry(self, delivery: Delivery, delay_seconds: float) -> None:
+        """Queue the job for its next attempt, not earlier than in `delay_seconds`."""
+        fields = delivery.job.next_attempt().to_fields()
+        member = f"{delivery.id}|{json.dumps(fields)}"
+
+        async with self._redis.pipeline(transaction=True) as pipe:
+            pipe.zadd(DELAYED, {member: time.time() + delay_seconds})
+            pipe.xack(STREAM, GROUP, delivery.id)
+            pipe.xdel(STREAM, delivery.id)
+            await pipe.execute()
 
     async def bury(self, delivery: Delivery) -> None:
         await self._move(delivery.id, DEAD_STREAM, delivery.job.to_fields())
 
     async def length(self) -> int:
-        return await self._redis.xlen(STREAM)
+        return int(await self._redis.xlen(STREAM)) + int(await self._redis.zcard(DELAYED))
 
     async def dead_length(self) -> int:
         return await self._redis.xlen(DEAD_STREAM)
