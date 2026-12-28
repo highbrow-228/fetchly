@@ -1,10 +1,15 @@
+# Third-party imports
 from aiogram.types import Message
 
-from fetchly.links import Link, parse_link
+# Local imports
+from fetchly.links import parse_link
+from fetchly.links.models import Link
 
 
 def message_links(message: Message, limit: int) -> list[Link]:
-    """Supported links from `url` and `text_link` entities, deduplicated, at most `limit`."""
+    """Supported links from `url` and `text_link` entities, deduplicated, at
+    most `limit`.
+    """
     text = message.text or message.caption or ""
     entities = message.entities or message.caption_entities or []
     raw: list[str] = []

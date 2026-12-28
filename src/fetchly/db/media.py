@@ -1,15 +1,22 @@
+# Standard library imports
+from typing import Optional
+
+# Third-party imports
 from sqlalchemy import delete, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
+# Local imports
 from fetchly.db.engine import SessionFactory
-from fetchly.db.models import LinkAlias, MediaCache
+from fetchly.db.tables import LinkAlias, MediaCache
 
 
 class MediaRepository:
     def __init__(self, sessions: SessionFactory) -> None:
         self._sessions = sessions
 
-    async def find_by_url(self, url: str) -> tuple[list[dict[str, str]], str | None] | None:
+    async def find_by_url(
+        self, url: str
+    ) -> Optional[tuple[list[dict[str, str]], Optional[str]]]:
         statement = (
             select(MediaCache.items, MediaCache.caption)
             .join(
@@ -26,8 +33,12 @@ class MediaRepository:
         return (row.items, row.caption) if row else None
 
     async def forget(self, url: str) -> None:
-        """Delete the media this link points at; its aliases go with it (cascade)."""
-        alias = select(LinkAlias.platform, LinkAlias.media_id).where(LinkAlias.url == url)
+        """Delete the media this link points at; its aliases go with it
+        (cascade).
+        """
+        alias = select(LinkAlias.platform, LinkAlias.media_id).where(
+            LinkAlias.url == url
+        )
         statement = delete(MediaCache).where(
             tuple_(MediaCache.platform, MediaCache.media_id).in_(alias)
         )
@@ -43,7 +54,7 @@ class MediaRepository:
         media_type: str,
         items: list[dict[str, str]],
         *,
-        caption: str | None,
+        caption: Optional[str],
     ) -> None:
         media = insert(MediaCache).values(
             platform=platform,
@@ -55,12 +66,19 @@ class MediaRepository:
 
         media = media.on_conflict_do_update(
             index_elements=[MediaCache.platform, MediaCache.media_id],
-            set_={"media_type": media_type, "items": items, "caption": caption},
+            set_={
+                "media_type": media_type,
+                "items": items,
+                "caption": caption,
+            },
         )
 
-        alias = insert(LinkAlias).values(url=url, platform=platform, media_id=media_id)
+        alias = insert(LinkAlias).values(
+            url=url, platform=platform, media_id=media_id
+        )
         alias = alias.on_conflict_do_update(
-            index_elements=[LinkAlias.url], set_={"platform": platform, "media_id": media_id}
+            index_elements=[LinkAlias.url],
+            set_={"platform": platform, "media_id": media_id},
         )
 
         async with self._sessions.begin() as session:

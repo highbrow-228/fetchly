@@ -1,15 +1,10 @@
+# Standard library imports
 import json
 from pathlib import Path
 
-from pydantic import BaseModel, Field
-
+# Local imports
+from fetchly.extractors.models import VideoInfo
 from fetchly.extractors.process import run_process
-
-
-class VideoInfo(BaseModel, frozen=True):
-    width: int | None = Field(description="Frame width in pixels; None = unknown")
-    height: int | None = Field(description="Frame height in pixels; None = unknown")
-    duration: int | None = Field(description="Length in seconds; None = unknown")
 
 
 async def probe_video(path: Path, timeout_seconds: float) -> VideoInfo:

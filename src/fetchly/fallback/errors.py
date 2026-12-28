@@ -1,0 +1,23 @@
+# Longest refusal text shown to the user, in characters
+_REFUSAL_MAX_LENGTH = 1000
+
+
+class HelperError(Exception):
+    """The helper bot gave no usable media."""
+
+
+class HelperRefusedError(HelperError):
+    """The helper bot said it cannot get the media; `text` is its reason, for
+    the user.
+    """
+
+    def __init__(self, text: str) -> None:
+        super().__init__(
+            "refused"
+            # The text stays out of the logs, it may contain the link
+        )
+        self.text = text[:_REFUSAL_MAX_LENGTH]
+
+
+class HelperLoginError(Exception):
+    """The login of the helper account cannot go on; the text says why."""

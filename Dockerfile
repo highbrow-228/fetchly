@@ -1,4 +1,5 @@
-# Application image for gateway, worker and migrate. Builds on amd64 and arm64.
+# Application image for gateway, worker and migrate
+# Builds on amd64 and arm64
 FROM python:3.12-slim-bookworm
 
 COPY --from=astral/uv:latest /uv /usr/local/bin/uv
@@ -9,8 +10,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # The shared directory is world-writable with the sticky bit: the worker writes
-# media there and the Bot API server (another user) reads it. A fresh named
-# volume inherits these permissions from the image.
+# media there and the Bot API server (another user) reads it
+# A fresh named volume inherits these permissions from the image
 ARG SHARED_DIR
 RUN useradd --uid 10001 --create-home fetchly \
  && mkdir -p /app "${SHARED_DIR}" \

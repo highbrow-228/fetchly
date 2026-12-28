@@ -1,7 +1,9 @@
+# Standard library imports
 import asyncio
 import socket
 from urllib.parse import urlsplit
 
+# Third-party imports
 import structlog
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError
@@ -23,20 +25,29 @@ async def leave_cloud_api(token: str, redis: Redis) -> None:
         await cloud.log_out()
         log.info("cloud_api_logged_out")
     except TelegramNetworkError:
-        await redis.delete(_LOGOUT_MARKER)  # could not reach Telegram: try again next start
+        await redis.delete(
+            _LOGOUT_MARKER
+            # Telegram could not be reached, the next start tries again
+        )
         raise
     except TelegramAPIError as error:
-        # The cloud refuses a bot that is already logged out; nothing left to do.
+        # The cloud refuses a bot that is already logged out
+        # nothing left to do
         log.info("cloud_api_logout_skipped", error=type(error).__name__)
     finally:
         await cloud.session.close()
 
 
-async def register_webhook(bot: Bot, url: str, secret: str, updates: list[str]) -> None:
-    # The Bot API server remembers the address behind the host name, and Docker may give
-    # the container a new one on restart; an explicit address replaces the old one.
+async def register_webhook(
+    bot: Bot, url: str, secret: str, updates: list[str]
+) -> None:
+    # The Bot API server remembers the address behind the host name
+    # Docker may give the container a new one on restart
+    # An explicit address replaces the old one
     host = urlsplit(url).hostname or ""
     address = await asyncio.to_thread(socket.gethostbyname, host)
 
-    await bot.set_webhook(url, secret_token=secret, allowed_updates=updates, ip_address=address)
+    await bot.set_webhook(
+        url, secret_token=secret, allowed_updates=updates, ip_address=address
+    )
     log.info("webhook_registered")

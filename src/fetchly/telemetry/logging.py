@@ -1,6 +1,8 @@
+# Standard library imports
 import logging
 import sys
 
+# Third-party imports
 import structlog
 
 
@@ -14,7 +16,10 @@ def setup_logging(level: str) -> None:
     ]
 
     structlog.configure(
-        processors=[*shared, structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
+        processors=[
+            *shared,
+            structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
+        ],
         logger_factory=structlog.stdlib.LoggerFactory(),
         wrapper_class=structlog.stdlib.BoundLogger,
         cache_logger_on_first_use=True,

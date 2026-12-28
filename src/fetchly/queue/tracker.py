@@ -1,3 +1,7 @@
+# Standard library imports
+from typing import Optional
+
+# Third-party imports
 from redis.asyncio import Redis
 
 
@@ -14,11 +18,13 @@ class MessageTracker:
             pipe.expire(key, self._ttl)
             await pipe.execute()
 
-    async def finish(self, chat_id: int, message_id: int, *, failed: bool) -> bool | None:
+    async def finish(
+        self, chat_id: int, message_id: int, *, failed: bool
+    ) -> Optional[bool]:
         """Record one finished job.
 
-        Returns None while other jobs of the message are still running, otherwise
-        True if any job of the message failed.
+        Returns None while other jobs of the message are still running,
+        otherwise True if any job of the message failed.
         """
         key = _key(chat_id, message_id)
 

@@ -1,5 +1,7 @@
+# Standard library imports
 import asyncio
 
+# Third-party imports
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.session.middlewares.base import (
@@ -11,6 +13,7 @@ from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods import Response, TelegramMethod
 from aiogram.methods.base import TelegramType
 
+# Local imports
 from fetchly.config import Settings
 
 

@@ -1,6 +1,8 @@
+# Standard library imports
 import asyncio
 import time
 
+# Third-party imports
 from redis.asyncio import Redis
 
 CHAT_WINDOW_SECONDS = 60
@@ -8,7 +10,9 @@ GLOBAL_WINDOW_SECONDS = 1
 
 
 class SendLimiter:
-    def __init__(self, redis: Redis, chat_per_minute: int, global_per_second: int) -> None:
+    def __init__(
+        self, redis: Redis, chat_per_minute: int, global_per_second: int
+    ) -> None:
         self._redis = redis
         self._chat_limit = chat_per_minute
         self._global_limit = global_per_second
@@ -16,11 +20,21 @@ class SendLimiter:
     async def acquire(self, chat_id: int, messages: int) -> None:
         """Wait until `messages` more messages fit into both limits."""
         await self._wait(
-            f"fetchly:send:chat:{chat_id}", CHAT_WINDOW_SECONDS, self._chat_limit, messages
+            f"fetchly:send:chat:{chat_id}",
+            CHAT_WINDOW_SECONDS,
+            self._chat_limit,
+            messages,
         )
-        await self._wait("fetchly:send:global", GLOBAL_WINDOW_SECONDS, self._global_limit, messages)
+        await self._wait(
+            "fetchly:send:global",
+            GLOBAL_WINDOW_SECONDS,
+            self._global_limit,
+            messages,
+        )
 
-    async def _wait(self, prefix: str, window: int, limit: int, cost: int) -> None:
+    async def _wait(
+        self, prefix: str, window: int, limit: int, cost: int
+    ) -> None:
         while True:
             now = time.time()
             slot = int(now) // window

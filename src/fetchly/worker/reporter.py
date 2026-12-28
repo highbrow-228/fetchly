@@ -1,45 +1,53 @@
+# Standard library imports
 import contextlib
 
+# Third-party imports
 import structlog
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import LinkPreviewOptions, ReactionTypeEmoji, ReactionTypeUnion, ReplyParameters
+from aiogram.types import (
+    LinkPreviewOptions,
+    ReactionTypeEmoji,
+    ReactionTypeUnion,
+    ReplyParameters,
+)
 from redis.exceptions import RedisError
 
+# Local imports
 from fetchly.db import ChatRepository, DownloadRepository
-from fetchly.extractors import (
-    ExtractionError,
-    ExtractionTimeoutError,
-    LoginRequiredError,
-    MediaTooLargeError,
-    MediaTooLongError,
-    NoMediaError,
-    PlatformBlockedError,
-    PlatformPausedError,
-)
-from fetchly.queue import Job, MessageTracker
+from fetchly.extractors.enums import Result
+from fetchly.queue import MessageTracker
+from fetchly.queue.models import Job
 from fetchly.telemetry import Metrics
 from fetchly.worker.alerts import LoginAlert
-from fetchly.worker.processor import RESULT_OK, Outcome
+from fetchly.worker.models import Outcome
 
 log = structlog.stdlib.get_logger(__name__)
 
 FAILURE_REACTION = "🤷"
-_BLOCKED_TEXT = "Не вийшло: платформа тимчасово блокує завантаження. Спробуйте пізніше."
+_BLOCKED_TEXT = (
+    "Не вийшло: платформа тимчасово блокує завантаження. Спробуйте пізніше."
+)
 _UNKNOWN_TEXT = "Не вийшло: сталася внутрішня помилка."
-# Every failure gets a reply that says why; results not listed here get _UNKNOWN_TEXT.
+# Every failure gets a reply that says why
+# results not listed here get _UNKNOWN_TEXT
 FAILURE_TEXTS = {
-    ExtractionError.result: (
-        "Не вийшло: платформа не віддала цей допис. Можливо, його видалено, приховано "
-        "або він ще недоступний — спробуйте надіслати посилання пізніше."
+    Result.FAILED: (
+        "Не вийшло: платформа не віддала цей допис. Можливо, його видалено,"
+        " приховано або він ще недоступний — спробуйте надіслати посилання"
+        " пізніше."
     ),
-    NoMediaError.result: "Не вийшло: у цьому дописі не знайшлося ні фото, ні відео.",
-    ExtractionTimeoutError.result: "Не вийшло: завантаження тривало надто довго.",
-    LoginRequiredError.result: "Не вийшло: цей допис видно лише після входу в акаунт.",
-    MediaTooLargeError.result: "Не вийшло: файл завеликий.",
-    MediaTooLongError.result: "Не вийшло: відео задовге.",
-    PlatformBlockedError.result: _BLOCKED_TEXT,
-    PlatformPausedError.result: _BLOCKED_TEXT,
+    Result.NO_MEDIA: (
+        "Не вийшло: у цьому дописі не знайшлося ні фото, ні відео."
+    ),
+    Result.TIMEOUT: "Не вийшло: завантаження тривало надто довго.",
+    Result.LOGIN_REQUIRED: (
+        "Не вийшло: цей допис видно лише після входу в акаунт."
+    ),
+    Result.TOO_LARGE: "Не вийшло: файл завеликий.",
+    Result.TOO_LONG: "Не вийшло: відео задовге.",
+    Result.BLOCKED: _BLOCKED_TEXT,
+    Result.PAUSED: _BLOCKED_TEXT,
 }
 
 
@@ -65,16 +73,24 @@ class Reporter:
         platform = job.platform.value
         cached = str(outcome.from_cache).lower()
         self._metrics.downloads.labels(platform, outcome.result, cached).inc()
-        log.info("job_finished", chat_id=job.chat_id, platform=platform, result=outcome.result)
-        await self._react(job, failed=outcome.result != RESULT_OK)
+        log.info(
+            "job_finished",
+            chat_id=job.chat_id,
+            platform=platform,
+            result=outcome.result,
+        )
+        await self._react(job, failed=outcome.result != Result.OK)
         await self._explain(job, outcome)
         await self._watch_login(job, outcome)
         await self._persist(job, outcome)
 
     async def _react(self, job: Job, *, failed: bool) -> None:
-        any_failed = await self._tracker.finish(job.chat_id, job.message_id, failed=failed)
+        any_failed = await self._tracker.finish(
+            job.chat_id, job.message_id, failed=failed
+        )
         if any_failed is None:
-            return  # other links of the same message are still in progress
+            # Other links of the same message are still in progress
+            return
 
         reaction: list[ReactionTypeUnion] = []
 
@@ -82,14 +98,17 @@ class Reporter:
             reaction.append(ReactionTypeEmoji(emoji=FAILURE_REACTION))
 
         with contextlib.suppress(TelegramAPIError):
-            await self._bot.set_message_reaction(job.chat_id, job.message_id, reaction=reaction)
+            await self._bot.set_message_reaction(
+                job.chat_id, job.message_id, reaction=reaction
+            )
 
     async def _explain(self, job: Job, outcome: Outcome) -> None:
-        if outcome.result == RESULT_OK:
+        if outcome.result == Result.OK:
             return
 
         text = FAILURE_TEXTS.get(outcome.result, _UNKNOWN_TEXT)
-        if outcome.helper_refusal:  # more specific than ours
+        # The helper's own words are more specific than ours
+        if outcome.helper_refusal:
             text = f"Не вийшло. {outcome.helper_refusal}"
 
         if outcome.detail:
@@ -106,14 +125,17 @@ class Reporter:
             )
 
     async def _watch_login(self, job: Job, outcome: Outcome) -> None:
-        # Media from the helper bot says nothing about our cookies; our own failure does.
+        # Media from the helper bot says nothing about our cookies
+        # our own failure does
         result = outcome.own_failure or outcome.result
 
         try:
-            if result == LoginRequiredError.result:
-                await self._login_alert.refused(job.platform)
-            elif result == RESULT_OK and not outcome.from_cache:
-                await self._login_alert.succeeded(job.platform)  # cookies work (or are not needed)
+            match result:
+                case Result.LOGIN_REQUIRED:
+                    await self._login_alert.refused(job.platform)
+                # The cookies work or are not needed
+                case Result.OK if not outcome.from_cache:
+                    await self._login_alert.succeeded(job.platform)
         except RedisError:
             log.exception("login_alert_failed", platform=job.platform.value)
 

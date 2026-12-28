@@ -1,14 +1,19 @@
+# Standard library imports
 import re
+from typing import Optional
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-from pydantic import BaseModel, Field
+# Local imports
+from fetchly.links.enums import Platform
+from fetchly.links.models import Link
+from fetchly.links.platform import platform_for_host
 
-from fetchly.links.platform import Platform, platform_for_host
-
-# Query parameters that identify the media; everything else is tracking noise.
+# Query parameters that identify the media
+# everything else is tracking noise
 _FACEBOOK_PARAMS = ("v", "story_fbid", "fbid", "id")
 _YOUTUBE_PATH_PREFIXES = ("/shorts/", "/live/", "/embed/")
-# Paths of a single post. Profiles, feeds, searches and redirectors are not media links.
+# Paths of a single post
+# Profiles, feeds, searches and redirectors are not media links
 _POST_PATHS: dict[Platform, str] = {
     Platform.TIKTOK: r"/@[^/]+/(video|photo)/\d+|/t/\w+",
     Platform.INSTAGRAM: (
@@ -23,7 +28,7 @@ _POST_PATHS: dict[Platform, str] = {
         r"|/groups/[^/]+/(permalink|posts)/\d+|/[^/]+/photos/[^/]+/\d+"
     ),
 }
-# Facebook pages whose post is named by the query string.
+# Facebook pages whose post is named by the query string
 _FACEBOOK_QUERY_PATHS = (
     "/watch",
     "/photo",
@@ -32,18 +37,21 @@ _FACEBOOK_QUERY_PATHS = (
     "/story.php",
     "/permalink.php",
 )
-# Short-link hosts: the whole path is one opaque code (or a file name on i.redd.it).
-_SHORT_HOSTS = ("vm.tiktok.com", "vt.tiktok.com", "redd.it", "v.redd.it", "i.redd.it", "fb.watch")
+# Short-link hosts
+# the whole path is one opaque code (or a file name on i.redd.it)
+_SHORT_HOSTS = (
+    "vm.tiktok.com",
+    "vt.tiktok.com",
+    "redd.it",
+    "v.redd.it",
+    "i.redd.it",
+    "fb.watch",
+)
 _SHORT_PATH = r"/[\w-]+(\.\w+)?"
 
 
-class Link(BaseModel, frozen=True):
-    platform: Platform = Field(description="Platform the link belongs to")
-    url: str = Field(description="Link in canonical form: the same post always gives the same URL")
-
-
-def parse_link(raw: str) -> Link | None:
-    """Return a normalized supported link, or None if the URL is not supported."""
+def parse_link(raw: str) -> Optional[Link]:
+    """Return the normalized link, or None if the URL is not supported."""
     candidate = raw.strip()
     if "://" not in candidate:
         candidate = "https://" + candidate
@@ -62,7 +70,9 @@ def parse_link(raw: str) -> Link | None:
     return Link(platform=platform, url=url) if url else None
 
 
-def _generic(platform: Platform, host: str, path: str, query: str) -> str | None:
+def _generic(
+    platform: Platform, host: str, path: str, query: str
+) -> Optional[str]:
     path = path.rstrip("/")
     host = host.removeprefix("www.")
 
@@ -78,8 +88,8 @@ def _generic(platform: Platform, host: str, path: str, query: str) -> str | None
     return urlunsplit(("https", host, path, "", ""))
 
 
-def _youtube(host: str, path: str, query: str) -> str | None:
-    video_id: str | None = None
+def _youtube(host: str, path: str, query: str) -> Optional[str]:
+    video_id: Optional[str] = None
 
     if host.endswith("youtu.be"):
         video_id = path.strip("/").split("/")[0]
@@ -98,4 +108,6 @@ def _youtube(host: str, path: str, query: str) -> str | None:
 
 def _keep_params(query: str, names: tuple[str, ...]) -> str:
     params = parse_qs(query)
-    return urlencode([(name, params[name][0]) for name in names if name in params])
+    return urlencode(
+        [(name, params[name][0]) for name in names if name in params]
+    )

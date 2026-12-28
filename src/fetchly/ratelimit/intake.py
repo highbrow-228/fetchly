@@ -1,16 +1,21 @@
+# Standard library imports
 import time
+from typing import Optional
 
+# Third-party imports
 from redis.asyncio import Redis
 
 WINDOW_SECONDS = 60
 
 
 class IntakeLimiter:
-    def __init__(self, redis: Redis, user_per_minute: int, chat_per_minute: int) -> None:
+    def __init__(
+        self, redis: Redis, user_per_minute: int, chat_per_minute: int
+    ) -> None:
         self._redis = redis
         self._limits = {"user": user_per_minute, "chat": chat_per_minute}
 
-    async def exceeded(self, user_id: int, chat_id: int) -> str | None:
+    async def exceeded(self, user_id: int, chat_id: int) -> Optional[str]:
         """Count one download. Returns the scope that hit its limit, if any."""
         window = int(time.time()) // WINDOW_SECONDS
 

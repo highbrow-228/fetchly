@@ -1,3 +1,4 @@
+# Third-party imports
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
 
@@ -7,7 +8,8 @@ class Metrics:
 
         self.downloads = Counter(
             "fetchly_downloads_total",
-            "Processed links by platform, result and whether served from cache",
+            "Processed links by platform, result and whether served from"
+            " cache",
             ["platform", "result", "cached"],
             registry=self.registry,
         )
@@ -42,8 +44,12 @@ class Metrics:
         )
 
         self.queue_length = Gauge(
-            "fetchly_queue_length", "Jobs waiting or in progress", registry=self.registry
+            "fetchly_queue_length",
+            "Jobs waiting or in progress",
+            registry=self.registry,
         )
         self.dead_length = Gauge(
-            "fetchly_dead_jobs", "Jobs in the dead-letter stream", registry=self.registry
+            "fetchly_dead_jobs",
+            "Jobs in the dead-letter stream",
+            registry=self.registry,
         )

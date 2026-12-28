@@ -1,16 +1,24 @@
+# Standard library imports
 import asyncio
 import signal
 import socket
 
+# Third-party imports
 from aiohttp import web
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+# Local imports
 from fetchly.botapi import create_bot
 from fetchly.cache import FileIdCache
 from fetchly.config import Settings
 from fetchly.db import ChatRepository, DownloadRepository, MediaRepository
 from fetchly.extractors import Workspace, build_registry
-from fetchly.fallback import build_helper
+from fetchly.fallback import (
+    HelperLoginService,
+    HelperSessionStore,
+    add_helper_routes,
+    build_helper,
+)
 from fetchly.queue import JobQueue, MessageTracker
 from fetchly.ratelimit import PlatformPauser, SendLimiter
 from fetchly.redis_client import create_redis
@@ -33,7 +41,13 @@ async def run(settings: Settings) -> None:
     downloads = DownloadRepository(sessions)
     workspace = Workspace(settings.shared_dir, settings.cookies_dir)
 
-    helper = build_helper(settings, redis, workspace)
+    helper_sessions = HelperSessionStore(redis, settings.helper_session)
+    helper = build_helper(settings, redis, workspace, helper_sessions)
+    helper_login = HelperLoginService(
+        helper_sessions,
+        api_id=settings.telegram_api_id,
+        api_hash=settings.telegram_api_hash,
+    )
 
     queue = JobQueue(
         redis,
@@ -44,15 +58,21 @@ async def run(settings: Settings) -> None:
 
     processor = JobProcessor(
         redis=redis,
-        cache=FileIdCache(redis, MediaRepository(sessions), settings.cache_ttl_seconds),
-        pauser=PlatformPauser(redis, settings.pause_base_seconds, settings.pause_max_seconds),
+        cache=FileIdCache(
+            redis, MediaRepository(sessions), settings.cache_ttl_seconds
+        ),
+        pauser=PlatformPauser(
+            redis, settings.pause_base_seconds, settings.pause_max_seconds
+        ),
         registry=build_registry(settings, workspace),
         helper=helper,
         workspace=workspace,
         sender=MediaSender(
             bot,
             SendLimiter(
-                redis, settings.send_rate_per_chat_per_minute, settings.send_rate_global_per_second
+                redis,
+                settings.send_rate_per_chat_per_minute,
+                settings.send_rate_global_per_second,
             ),
             redis,
             progress_ttl_seconds=settings.job_state_ttl_seconds,
@@ -94,6 +114,7 @@ async def run(settings: Settings) -> None:
 
     telemetry = web.Application()
     add_telemetry_routes(telemetry, metrics, refresh_metrics)
+    add_helper_routes(telemetry, helper_login, helper)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -112,8 +133,8 @@ async def run(settings: Settings) -> None:
                 tasks.create_task(consumer.run(stop))
     finally:
         await site.cleanup()
-        if helper is not None:
-            await helper.close()
+        await helper_login.close()
+        await helper.close()
         await bot.session.close()
         await redis.aclose()
         await engine.dispose()

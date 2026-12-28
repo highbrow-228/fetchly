@@ -1,12 +1,16 @@
+# Standard library imports
 import contextlib
 
+# Third-party imports
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message, ReactionTypeEmoji
 
+# Local imports
 from fetchly.gateway.access import ChatAccess
 from fetchly.gateway.entities import message_links
-from fetchly.links import Link
-from fetchly.queue import Job, JobQueue, MessageTracker
+from fetchly.links.models import Link
+from fetchly.queue import JobQueue, MessageTracker
+from fetchly.queue.models import Job
 from fetchly.ratelimit import IntakeLimiter
 from fetchly.telemetry import Metrics
 
@@ -41,7 +45,11 @@ class LinkIntake:
 
         user_id = message.from_user.id if message.from_user else chat_id
         links = message_links(message, self._max_links)
-        accepted = [link for link in links if await self._within_limits(user_id, chat_id)]
+        accepted = [
+            link
+            for link in links
+            if await self._within_limits(user_id, chat_id)
+        ]
         if not accepted:
             return
 
@@ -58,7 +66,9 @@ class LinkIntake:
         return scope is None
 
     async def _enqueue(self, message: Message, links: list[Link]) -> None:
-        await self._tracker.begin(message.chat.id, message.message_id, len(links))
+        await self._tracker.begin(
+            message.chat.id, message.message_id, len(links)
+        )
 
         for link in links:
             job = Job(
@@ -74,7 +84,10 @@ class LinkIntake:
 
 
 def _from_other_bot(message: Message) -> bool:
-    # Anonymous admins and channels also post through a service bot, but have a sender_chat.
+    # Anonymous admins and channels also post through a service bot
+    # Unlike a real bot they have a sender_chat
     return (
-        message.from_user is not None and message.from_user.is_bot and message.sender_chat is None
+        message.from_user is not None
+        and message.from_user.is_bot
+        and message.sender_chat is None
     )
