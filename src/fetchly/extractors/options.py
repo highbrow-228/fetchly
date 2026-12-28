@@ -42,10 +42,15 @@ TRANSIENT_MARKERS = (
     "connection",
     "temporary failure",
     "http error 5",
-    # TikTok says these about deleted posts, but also about fresh ones that open a minute later.
+)
+# TikTok says these about deleted posts, but also about fresh ones that open a minute later;
+# gallery-dl even exits with 0 after them. Worth another try whatever the exit status.
+RETRY_LATER_MARKERS = (
     "ip address is blocked",
     "post not available",
 )
+# yt-dlp ends unexpected errors with a request to report them: noise for the reader.
+_BOILERPLATE = "; please report this issue"
 _URL = re.compile(r"\S*://\S*")
 # Longest error text kept for the log, in characters.
 _DETAIL_LIMIT = 300
@@ -73,7 +78,7 @@ class ExtractorOptions(BaseModel, frozen=True):
 def failure(tool: str, returncode: int, tool_output: str) -> ExtractionError:
     """Why a tool run produced no media, judged by its exit status and lowercased output."""
     errors = _error_lines(tool_output)
-    detail = errors[-1][:_DETAIL_LIMIT] if errors else None
+    detail = errors[-1].split(_BOILERPLATE)[0][:_DETAIL_LIMIT] if errors else None
     error_type = _failure_type(returncode, "\n".join(errors))
 
     return error_type(tool, returncode, detail)
@@ -86,11 +91,14 @@ def _failure_type(returncode: int, errors: str) -> type[ExtractionError]:
     if _has_marker(errors, LOGIN_MARKERS):
         return LoginRequiredError
 
-    if returncode < 0 or _has_marker(errors, TRANSIENT_MARKERS):  # killed, or network
+    if _has_marker(errors, RETRY_LATER_MARKERS):
         return ExtractionError
 
     if returncode == 0:
         return NoMediaError
+
+    if returncode < 0 or _has_marker(errors, TRANSIENT_MARKERS):  # killed, or network
+        return ExtractionError
 
     return ExtractionFailedError
 

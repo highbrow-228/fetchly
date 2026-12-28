@@ -7,6 +7,7 @@ from typing import Any
 from fetchly.extractors.base import (
     ExtractionError,
     ExtractionFailedError,
+    ExtractionTimeoutError,
     LoginRequiredError,
     MediaItem,
     MediaKind,
@@ -32,6 +33,8 @@ from fetchly.links import Platform, detect_platform
 _EXIT_AUTH = 16
 # Only these extractor modules are loaded, so a post cannot hand the tool off to another site.
 _MODULES = "tiktok,instagram,twitter,reddit,facebook"
+# Longest one ffmpeg step of a slideshow may take; past it the photos are sent as they are.
+_SLIDESHOW_TIMEOUT_SECONDS = 120
 
 
 class GalleryDlExtractor:
@@ -126,12 +129,15 @@ class GalleryDlExtractor:
         if audio is None or any(item.kind is not MediaKind.PHOTO for item in items):
             return items
 
-        video = await build_slideshow(
-            [item.path for item in items],
-            audio,
-            max_seconds=self._options.max_duration_seconds,
-            timeout_seconds=self._options.timeout_seconds,
-        )
+        try:
+            video = await build_slideshow(
+                [item.path for item in items],
+                audio,
+                max_seconds=self._options.max_duration_seconds,
+                timeout_seconds=min(self._options.timeout_seconds, _SLIDESHOW_TIMEOUT_SECONDS),
+            )
+        except (ExtractionTimeoutError, OSError):
+            return items  # the photos are here: better them than nothing
 
         return [video] if video else items
 

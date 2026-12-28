@@ -33,16 +33,15 @@ async def build_slideshow(
     target = audio.with_name(_FILE_NAME)
     one_round = audio.with_name(_ROUND_FILE_NAME)
 
-    # In two steps, so that ffmpeg never holds more than a frame in memory:
-    # one round of the photos without sound...
+    # In two steps, so that the round is encoded once however long the sound is:
+    # one round of the photos without sound (each photo decoded once, then repeated)...
     command = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
     for photo in photos:
-        command += ["-loop", "1", "-framerate", str(_FPS), "-t", str(_SLIDE_SECONDS)]
         command += ["-i", str(photo)]
 
     command += [
         "-filter_complex", _filter(len(photos), width, height),
-        "-map", "[v]", "-t", str(round_seconds),
+        "-map", "[v]", "-frames:v", str(round_seconds * _FPS),
         "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
         str(one_round),
     ]  # fmt: skip
@@ -81,9 +80,12 @@ def _frame_size(width: int, height: int) -> tuple[int, int]:
 
 def _filter(count: int, width: int, height: int) -> str:
     """Every photo fitted into the frame on black, shown in turn."""
+    frames = _SLIDE_SECONDS * _FPS
     fit = (
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={_FPS},format=yuv420p"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
+        # The one frame of the photo, repeated for the time of its slide.
+        f"loop=loop={frames - 1}:size=1:start=0,setpts=N/({_FPS}*TB),fps={_FPS}"
     )
     slides = "".join(f"[{index}:v]{fit}[s{index}];" for index in range(count))
     inputs = "".join(f"[s{index}]" for index in range(count))
