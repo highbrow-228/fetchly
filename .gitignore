@@ -220,9 +220,14 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Fetchly
+# Backups of .env hold the same secrets
+.env.*
+!.env.example
 cookies/*
 !cookies/.gitkeep
 
 
 .claude/
+# Chats and scratch scripts, may contain keys
+temp/
 .ocr/
