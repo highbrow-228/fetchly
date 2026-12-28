@@ -54,6 +54,8 @@ async def run(settings: Settings) -> None:
             SendLimiter(
                 redis, settings.send_rate_per_chat_per_minute, settings.send_rate_global_per_second
             ),
+            redis,
+            progress_ttl_seconds=settings.job_state_ttl_seconds,
         ),
         metrics=metrics,
         max_bytes=settings.max_file_size_bytes,

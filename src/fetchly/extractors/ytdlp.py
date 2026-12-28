@@ -22,7 +22,7 @@ from fetchly.links import Platform, detect_platform
 _EXTRACTORS = r"tiktok.*,vm\.tiktok,instagram.*,youtube.*,twitter.*,reddit,facebook.*"
 _META_FILE = "meta.jsonl"
 _META_TEMPLATE = (
-    "after_move:%(.{id,playlist_id,duration,width,height,filepath,"
+    "after_move:%(.{id,playlist_id,duration,width,height,vcodec,filepath,"
     "uploader,uploader_id,uploader_url,channel,channel_url,"
     "upload_date,view_count,location,track,artist})j"
 )
@@ -105,7 +105,9 @@ class YtDlpExtractor:
                 duration=round(entry["duration"]) if entry.get("duration") else None,
             )
             for entry in entries
+            # Sound alone is remuxed into an .mp4 too: the extension does not tell.
             if Path(entry["filepath"]).suffix.lower() in VIDEO_EXTENSIONS
+            and entry.get("vcodec") != "none"
         ]
 
         if not items:

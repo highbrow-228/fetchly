@@ -55,6 +55,11 @@ class Outcome(BaseModel, frozen=True):
         description="Text the helper bot answered instead of media, shown to the user; "
         "None = no such answer",
     )
+    detail: str | None = Field(
+        default=None,
+        description="What went wrong in the tools' own words, without links, shown to the user; "
+        "None = nothing to add to the result",
+    )
     duration_ms: int = Field(
         default=0,
         description="How long the download took, in milliseconds; 0 if nothing was downloaded",
@@ -176,8 +181,7 @@ class JobProcessor:
             return media, error.result
 
     async def _ask_helper(self, job: Job, error: ExtractionError) -> MediaResult | None:
-        # Once per link: retries of the job only repeat our own tools.
-        if self._helper is None or job.attempt > 1 or isinstance(error, _LIMIT_ERRORS):
+        if self._helper is None or isinstance(error, _LIMIT_ERRORS):
             return None
 
         platform = job.platform.value

@@ -1,5 +1,6 @@
 from fetchly.extractors.base import (
     ExtractionError,
+    ExtractionTimeoutError,
     Extractor,
     LoginRequiredError,
     MediaItem,
@@ -7,6 +8,7 @@ from fetchly.extractors.base import (
     MediaResult,
     MediaTooLargeError,
     MediaTooLongError,
+    NoMediaError,
     PlatformBlockedError,
     PlatformPausedError,
 )
@@ -15,6 +17,7 @@ from fetchly.extractors.workspace import Workspace
 
 __all__ = [
     "ExtractionError",
+    "ExtractionTimeoutError",
     "Extractor",
     "ExtractorRegistry",
     "LoginRequiredError",
@@ -23,6 +26,7 @@ __all__ = [
     "MediaResult",
     "MediaTooLargeError",
     "MediaTooLongError",
+    "NoMediaError",
     "PlatformBlockedError",
     "PlatformPausedError",
     "Workspace",

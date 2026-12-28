@@ -8,9 +8,12 @@ from redis.exceptions import RedisError
 
 from fetchly.db import ChatRepository, DownloadRepository
 from fetchly.extractors import (
+    ExtractionError,
+    ExtractionTimeoutError,
     LoginRequiredError,
     MediaTooLargeError,
     MediaTooLongError,
+    NoMediaError,
     PlatformBlockedError,
     PlatformPausedError,
 )
@@ -23,8 +26,15 @@ log = structlog.stdlib.get_logger(__name__)
 
 FAILURE_REACTION = "🤷"
 _BLOCKED_TEXT = "Не вийшло: платформа тимчасово блокує завантаження. Спробуйте пізніше."
-# Failures the user can do something about get a reply; the rest only the reaction.
+_UNKNOWN_TEXT = "Не вийшло: сталася внутрішня помилка."
+# Every failure gets a reply that says why; results not listed here get _UNKNOWN_TEXT.
 FAILURE_TEXTS = {
+    ExtractionError.result: (
+        "Не вийшло: платформа не віддала цей допис. Можливо, його видалено, приховано "
+        "або він ще недоступний — спробуйте надіслати посилання пізніше."
+    ),
+    NoMediaError.result: "Не вийшло: у цьому дописі не знайшлося ні фото, ні відео.",
+    ExtractionTimeoutError.result: "Не вийшло: завантаження тривало надто довго.",
     LoginRequiredError.result: "Не вийшло: цей допис видно лише після входу в акаунт.",
     MediaTooLargeError.result: "Не вийшло: файл завеликий.",
     MediaTooLongError.result: "Не вийшло: відео задовге.",
@@ -75,12 +85,15 @@ class Reporter:
             await self._bot.set_message_reaction(job.chat_id, job.message_id, reaction=reaction)
 
     async def _explain(self, job: Job, outcome: Outcome) -> None:
-        text = FAILURE_TEXTS.get(outcome.result)
+        if outcome.result == RESULT_OK:
+            return
+
+        text = FAILURE_TEXTS.get(outcome.result, _UNKNOWN_TEXT)
         if outcome.helper_refusal:  # more specific than ours
             text = f"Не вийшло. {outcome.helper_refusal}"
 
-        if text is None:
-            return
+        if outcome.detail:
+            text += f"\n\nПричина:\n{outcome.detail}"
 
         with contextlib.suppress(TelegramAPIError):
             await self._bot.send_message(
