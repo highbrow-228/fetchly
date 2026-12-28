@@ -137,6 +137,11 @@ class Settings(BaseSettings):
         description="Username of the bot asked for Instagram links when helper_bot fails too; "
         "empty = nobody",
     )
+    helper_bot_tiktok: str = Field(
+        default="",
+        description="Username of the bot asked for TikTok links when helper_bot fails too; "
+        "empty = nobody",
+    )
     helper_timeout_seconds: int = Field(
         default=90, description="Seconds to wait for each helper bot to answer with media"
     )

@@ -257,6 +257,7 @@ def build_helper(settings: Settings, redis: Redis, workspace: Workspace) -> Help
     usernames: list[tuple[str, Platform | None]] = [
         (settings.helper_bot, None),
         (settings.helper_bot_instagram, Platform.INSTAGRAM),
+        (settings.helper_bot_tiktok, Platform.TIKTOK),
     ]
 
     bots = [
