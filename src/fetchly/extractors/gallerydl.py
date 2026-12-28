@@ -24,6 +24,7 @@ from fetchly.extractors.options import (
 )
 from fetchly.extractors.probe import probe_video
 from fetchly.extractors.process import ProcessOutput, run_process
+from fetchly.extractors.slideshow import AUDIO_EXTENSIONS, build_slideshow
 from fetchly.extractors.workspace import Workspace
 from fetchly.links import Platform, detect_platform
 
@@ -58,6 +59,10 @@ class GalleryDlExtractor:
             if not items:
                 raise self._failure(output)
 
+            items = items[: self._options.max_items]
+
+            items = await self._with_sound(items, paths)
+
             caption = build_caption(platform, from_gallery_dl(platform, _metadata(paths[0])))
             # gallery-dl has no uniform media id; the link itself identifies the post.
             media_id = hashlib.sha256(url.encode()).hexdigest()[:32]
@@ -82,7 +87,7 @@ class GalleryDlExtractor:
             "--config-ignore",
             "--option", f"extractor.modules={_MODULES}",
             "--directory", str(workdir),
-            "--range", f"1-{options.max_items}",
+            "--range", f"1-{options.max_items + 1}",  # one more: the sound of a slideshow
             "--filesize-max", str(options.max_bytes),
             "--write-metadata",
         ]  # fmt: skip
@@ -101,7 +106,7 @@ class GalleryDlExtractor:
             return MediaItem(kind=MediaKind.PHOTO, path=path)
 
         if suffix not in VIDEO_EXTENSIONS:
-            return None  # e.g. the audio track of a slideshow
+            return None  # e.g. the audio track of a slideshow, see _with_sound
 
         info = await probe_video(path, self._options.timeout_seconds)
         if info.duration is not None and info.duration > self._options.max_duration_seconds:
@@ -114,6 +119,21 @@ class GalleryDlExtractor:
             height=info.height,
             duration=info.duration,
         )
+
+    async def _with_sound(self, items: list[MediaItem], paths: list[Path]) -> list[MediaItem]:
+        """Photos that came with a sound track become one video; if that fails, stay photos."""
+        audio = next((path for path in paths if path.suffix.lower() in AUDIO_EXTENSIONS), None)
+        if audio is None or any(item.kind is not MediaKind.PHOTO for item in items):
+            return items
+
+        video = await build_slideshow(
+            [item.path for item in items],
+            audio,
+            max_seconds=self._options.max_duration_seconds,
+            timeout_seconds=self._options.timeout_seconds,
+        )
+
+        return [video] if video else items
 
     def _failure(self, output: ProcessOutput) -> ExtractionError:
         if "larger than allowed maximum" in output.text:

@@ -1,0 +1,91 @@
+from pathlib import Path
+
+from fetchly.extractors.base import MediaItem, MediaKind
+from fetchly.extractors.probe import probe_video
+from fetchly.extractors.process import run_process
+
+AUDIO_EXTENSIONS = frozenset({".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav"})
+# How long each photo stays on screen, in seconds.
+_SLIDE_SECONDS = 3
+_FPS = 25
+# Longest side of the video in pixels: stills gain nothing from more.
+_MAX_SIDE = 1280
+_FILE_NAME = "slideshow.mp4"
+_ROUND_FILE_NAME = "round.mp4"
+
+
+async def build_slideshow(
+    photos: list[Path], audio: Path, *, max_seconds: int, timeout_seconds: float
+) -> MediaItem | None:
+    """Make one video of the photos with the audio as its sound, the way the app plays the post.
+
+    The video lasts as long as the audio (at least one round of the photos, at most
+    `max_seconds`); photos and sound repeat to fill it. None = ffmpeg could not make it.
+    """
+    first = await probe_video(photos[0], timeout_seconds)
+    sound = await probe_video(audio, timeout_seconds)
+    if not first.width or not first.height:
+        return None
+
+    width, height = _frame_size(first.width, first.height)
+    round_seconds = len(photos) * _SLIDE_SECONDS
+    seconds = min(max(sound.duration or 0, round_seconds), max_seconds)
+    target = audio.with_name(_FILE_NAME)
+    one_round = audio.with_name(_ROUND_FILE_NAME)
+
+    # In two steps, so that ffmpeg never holds more than a frame in memory:
+    # one round of the photos without sound...
+    command = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
+    for photo in photos:
+        command += ["-loop", "1", "-framerate", str(_FPS), "-t", str(_SLIDE_SECONDS)]
+        command += ["-i", str(photo)]
+
+    command += [
+        "-filter_complex", _filter(len(photos), width, height),
+        "-map", "[v]", "-t", str(round_seconds),
+        "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+        str(one_round),
+    ]  # fmt: skip
+
+    output = await run_process(command, timeout_seconds)
+    if output.returncode != 0 or not one_round.is_file():
+        return None
+
+    # ...then the round and the sound, each repeated, cut at the wanted length.
+    command = [
+        "ffmpeg", "-v", "error", "-nostdin", "-y",
+        "-stream_loop", "-1", "-i", str(one_round),
+        "-stream_loop", "-1", "-i", str(audio),
+        "-map", "0:v:0", "-map", "1:a:0", "-t", str(seconds),
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+        "-movflags", "+faststart",
+        str(target),
+    ]  # fmt: skip
+
+    output = await run_process(command, timeout_seconds)
+    one_round.unlink(missing_ok=True)
+    if output.returncode != 0 or not target.is_file():
+        return None
+
+    return MediaItem(
+        kind=MediaKind.VIDEO, path=target, width=width, height=height, duration=seconds
+    )
+
+
+def _frame_size(width: int, height: int) -> tuple[int, int]:
+    """Size of the first photo, shrunk to fit _MAX_SIDE; even, as H.264 needs."""
+    scale = min(1, _MAX_SIDE / max(width, height))
+
+    return max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2)
+
+
+def _filter(count: int, width: int, height: int) -> str:
+    """Every photo fitted into the frame on black, shown in turn."""
+    fit = (
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={_FPS},format=yuv420p"
+    )
+    slides = "".join(f"[{index}:v]{fit}[s{index}];" for index in range(count))
+    inputs = "".join(f"[s{index}]" for index in range(count))
+
+    return f"{slides}{inputs}concat=n={count}:v=1:a=0[v]"
