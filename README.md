@@ -220,7 +220,11 @@ PROXY_TIKTOK=http://proxy.example:3128
 ```sh
 uv sync
 make lint
+uv run pytest
 ```
+
+Те саме GitHub Actions запускає на кожен pull request і на кожен push у `main`:
+`.github/workflows/checks.yml`.
 
 Структура пакета: `src/fetchly/` (`gateway`, `worker`, `queue`, `extractors`, `cache`,
 `ratelimit`, `db`, `links`, `telemetry`).
