@@ -181,8 +181,7 @@ class JobProcessor:
             return media, error.result
 
     async def _ask_helper(self, job: Job, error: ExtractionError) -> MediaResult | None:
-        # Once per link: retries of the job only repeat our own tools.
-        if self._helper is None or job.attempt > 1 or isinstance(error, _LIMIT_ERRORS):
+        if self._helper is None or isinstance(error, _LIMIT_ERRORS):
             return None
 
         platform = job.platform.value

@@ -102,14 +102,15 @@ class Consumer:
                 ],
             )
 
-            # Refused by the helper bot as well: tell the user now instead of retrying.
+            # A refusal from the helper bots does not end the job: what is refused now
+            # may be there on a later attempt, and the bots are asked again then.
             return (
                 Outcome(
                     result=error.result,
                     helper_refusal=error.helper_refusal,
                     detail=_detail(error),
                 ),
-                error.retryable and error.helper_refusal is None,
+                error.retryable,
             )
         except Exception as error:
             # Only the error type: messages may contain the link.
