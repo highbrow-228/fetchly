@@ -1,0 +1,113 @@
+# Standard library imports
+import asyncio
+import json
+from types import TracebackType
+from typing import Any, Optional
+
+# Third-party imports
+import pytest
+
+# Local imports
+from fetchly.links.enums import Platform
+from fetchly.queue.models import Delivery, Job
+from fetchly.queue.streams import JobQueue
+
+_URL = "https://www.tiktok.com/@user/video/7412345678901234567"
+
+
+class FakePipeline:
+    def __init__(self, redis: "FakeRedis") -> None:
+        self._redis = redis
+        self._queued: list[tuple[Any, ...]] = []
+
+    async def __aenter__(self) -> "FakePipeline":
+        return self
+
+    async def __aexit__(
+        self,
+        error_type: Optional[type[BaseException]],
+        error: Optional[BaseException],
+        traceback: Optional[TracebackType],
+    ) -> None:
+        return None
+
+    def zadd(self, key: str, mapping: dict[str, float]) -> None:
+        self._queued.append(("zadd", key, mapping))
+
+    def xack(self, stream: str, group: str, entry_id: str) -> None:
+        self._queued.append(("xack", stream, group, entry_id))
+
+    def xdel(self, stream: str, entry_id: str) -> None:
+        self._queued.append(("xdel", stream, entry_id))
+
+    async def execute(self) -> None:
+        # Nothing reaches Redis before the pipeline is executed
+        self._redis.commands.extend(self._queued)
+
+
+class FakeRedis:
+    def __init__(self) -> None:
+        self.commands: list[tuple[Any, ...]] = []
+
+    def register_script(self, script: str) -> None:
+        return None
+
+    def pipeline(self, transaction: bool) -> FakePipeline:
+        return FakePipeline(self)
+
+
+def test_retry_schedules_the_next_attempt_and_frees_the_stream_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    redis = FakeRedis()
+    queue = JobQueue(
+        redis,
+        "worker-1",
+        claim_idle_ms=60_000,
+        block_ms=5_000,
+    )
+    job = Job(
+        chat_id=-1001,
+        chat_type="supergroup",
+        message_id=7,
+        platform=Platform.TIKTOK,
+        url=_URL,
+        attempt=2,
+    )
+    monkeypatch.setattr("fetchly.queue.streams.time.time", lambda: 1000.0)
+
+    asyncio.run(queue.retry(Delivery(id="5-0", job=job, deliveries=1), 60))
+
+    scheduled = [
+        (key, member.split("|", 1)[0], json.loads(member.split("|", 1)[1]))
+        for command, key, mapping in (
+            command for command in redis.commands if command[0] == "zadd"
+        )
+        for member in mapping
+    ]
+    due = [
+        score
+        for command in redis.commands
+        if command[0] == "zadd"
+        for score in command[2].values()
+    ]
+    assert scheduled == [
+        (
+            "fetchly:jobs:delayed",
+            "5-0",
+            {
+                "chat_id": "-1001",
+                "chat_type": "supergroup",
+                "message_id": "7",
+                "platform": "tiktok",
+                "url": _URL,
+                "attempt": "3",
+            },
+        )
+    ]
+    # 60 s after the faked clock
+    assert due == [pytest.approx(1060.0)]
+    assert [command for command in redis.commands if command[0] != "zadd"] == [
+        ("xack", "fetchly:jobs", "workers", "5-0"),
+        ("xdel", "fetchly:jobs", "5-0"),
+    ]
