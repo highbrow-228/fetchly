@@ -19,5 +19,9 @@ class HelperRefusedError(HelperError):
         self.text = text[:_REFUSAL_MAX_LENGTH]
 
 
+class HelperLoggedOutError(HelperError):
+    """No account is logged in, so the helper bots cannot be asked."""
+
+
 class HelperLoginError(Exception):
     """The login of the helper account cannot go on; the text says why."""

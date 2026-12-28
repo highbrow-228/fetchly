@@ -22,7 +22,11 @@ from fetchly.config import Settings
 from fetchly.extractors import Workspace
 from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.models import MediaItem, MediaResult
-from fetchly.fallback.errors import HelperError, HelperRefusedError
+from fetchly.fallback.errors import (
+    HelperError,
+    HelperLoggedOutError,
+    HelperRefusedError,
+)
 from fetchly.fallback.session_store import HelperSessionStore
 from fetchly.links.enums import Platform
 from fetchly.queue.models import Job
@@ -248,6 +252,10 @@ class HelperChain:
         self._connecting = asyncio.Lock()
         self._session = ""
         self._client: Any = None
+        # Fetches in flight per client, keyed by id(client)
+        self._users: dict[int, int] = {}
+        # Clients of an earlier session that fetches still use
+        self._retired: dict[int, Any] = {}
 
     @property
     def bots(self) -> list[str]:
@@ -256,9 +264,25 @@ class HelperChain:
     async def fetch(self, job: Job) -> MediaResult:
         """Media from the first bot that has it, otherwise the last refusal.
 
-        Raises HelperError when no account is logged in.
+        Raises HelperLoggedOutError when no account is logged in.
         """
         client = await self._connect()
+
+        try:
+            return await self._ask_bots(client, job)
+        finally:
+            await self._release(client)
+
+    async def close(self) -> None:
+        for retired in self._retired.values():
+            await retired.disconnect()
+
+        self._retired.clear()
+
+        if self._client is not None:
+            await self._client.disconnect()
+
+    async def _ask_bots(self, client: Any, job: Job) -> MediaResult:
         refusal: Optional[HelperRefusedError] = None
 
         for bot in self._bots:
@@ -287,18 +311,15 @@ class HelperChain:
 
         raise refusal or HelperError("no helper had the media")
 
-    async def close(self) -> None:
-        if self._client is not None:
-            await self._client.disconnect()
-
     async def _connect(self) -> Any:
+        """The client of the stored session, counted as in use."""
         async with self._connecting:
             session = await self._store.load()
             if not session:
-                raise HelperError("no account is logged in")
+                raise HelperLoggedOutError("no account is logged in")
 
             if session != self._session:
-                await self.close()
+                await self._retire()
                 self._client = TelegramClient(
                     StringSession(session),
                     self._api_id,
@@ -313,7 +334,36 @@ class HelperChain:
             if not await self._client.is_user_authorized():
                 raise HelperError("session is not authorized")
 
+            key = id(self._client)
+            self._users[key] = self._users.get(key, 0) + 1
+
             return self._client
+
+    async def _retire(self) -> None:
+        """Drop the client of the previous session.
+
+        A fetch that still uses it finishes first, a new login must not cut
+        it off.
+        """
+        old = self._client
+        if old is None:
+            return
+
+        if self._users.get(id(old)):
+            self._retired[id(old)] = old
+        else:
+            await old.disconnect()
+
+    async def _release(self, client: Any) -> None:
+        key = id(client)
+        self._users[key] -= 1
+        if self._users[key]:
+            return
+
+        del self._users[key]
+        retired = self._retired.pop(key, None)
+        if retired is not None:
+            await retired.disconnect()
 
 
 def build_helper(

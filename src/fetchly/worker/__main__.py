@@ -114,7 +114,12 @@ async def run(settings: Settings) -> None:
 
     telemetry = web.Application()
     add_telemetry_routes(telemetry, metrics, refresh_metrics)
-    add_helper_routes(telemetry, helper_login, helper)
+    add_helper_routes(
+        telemetry,
+        helper_login,
+        helper,
+        admin_token=settings.admin_token,
+    )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

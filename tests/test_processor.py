@@ -1,10 +1,11 @@
 # Standard library imports
 import asyncio
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 # Third-party imports
 import pytest
+from structlog.testing import capture_logs
 
 # Local imports
 from fetchly.cache.models import CachedItem, CachedMedia
@@ -16,6 +17,7 @@ from fetchly.extractors.errors import (
 )
 from fetchly.extractors.models import MediaItem, MediaResult
 from fetchly.extractors.workspace import Workspace
+from fetchly.fallback.errors import HelperError, HelperLoggedOutError
 from fetchly.links.enums import Platform
 from fetchly.queue.models import Job
 from fetchly.telemetry.metrics import Metrics
@@ -77,6 +79,14 @@ class FakeHelper:
         return self._media
 
 
+class FailingHelper:
+    def __init__(self, error: HelperError) -> None:
+        self._error = error
+
+    async def fetch(self, job: Job) -> MediaResult:
+        raise self._error
+
+
 class FakeSender:
     def __init__(self) -> None:
         self.sent: list[str] = []
@@ -124,7 +134,7 @@ def _process(
     tmp_path: Path,
     job: Job,
     error: ExtractionError,
-    helper: FakeHelper,
+    helper: Union[FakeHelper, FailingHelper],
     sender: FakeSender,
 ) -> Outcome:
     processor = JobProcessor(
@@ -176,3 +186,23 @@ def test_own_limits_are_never_sent_to_a_helper(
         _process(tmp_path, _job(1), error, helper, sender)
 
     assert (helper.asked, sender.sent) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("failure", "events"),
+    [
+        # Nobody has logged in, so the helper is just switched off
+        (HelperLoggedOutError("no account is logged in"), []),
+        (HelperError("busy"), [("helper_failed", "warning")]),
+    ],
+)
+def test_only_a_helper_that_is_logged_in_is_reported_as_failed(
+    tmp_path: Path, failure: HelperError, events: list[tuple[str, str]]
+) -> None:
+    error, sender = ExtractionError("yt-dlp"), FakeSender()
+
+    with capture_logs() as logs, pytest.raises(ExtractionError) as raised:
+        _process(tmp_path, _job(1), error, FailingHelper(failure), sender)
+
+    assert raised.value is error
+    assert [(entry["event"], entry["log_level"]) for entry in logs] == events

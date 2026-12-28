@@ -24,7 +24,11 @@ from fetchly.extractors.errors import (
 )
 from fetchly.extractors.models import MediaResult
 from fetchly.fallback import HelperChain
-from fetchly.fallback.errors import HelperError, HelperRefusedError
+from fetchly.fallback.errors import (
+    HelperError,
+    HelperLoggedOutError,
+    HelperRefusedError,
+)
 from fetchly.queue.models import Job
 from fetchly.ratelimit import PlatformPauser
 from fetchly.telemetry import Metrics
@@ -182,6 +186,9 @@ class JobProcessor:
 
         try:
             media = await self._helper.fetch(job)
+        except HelperLoggedOutError:
+            # The feature is off until an account logs in, not a failure
+            return None
         except HelperError as failure:
             if isinstance(failure, HelperRefusedError):
                 error.helper_refusal = failure.text

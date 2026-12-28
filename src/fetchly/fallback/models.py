@@ -7,12 +7,16 @@ from pydantic import BaseModel, Field
 
 class LoginStart(BaseModel, frozen=True):
     phone: str = Field(
-        description="Phone number of the account, with the country code"
+        min_length=1,
+        description="Phone number of the account, with the country code",
     )
 
 
 class LoginCode(BaseModel, frozen=True):
-    code: str = Field(description="Login code Telegram sent to the account")
+    code: str = Field(
+        min_length=1,
+        description="Login code Telegram sent to the account",
+    )
     password: Optional[str] = Field(
         default=None,
         description="Two-step verification password; None = not set",

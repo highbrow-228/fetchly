@@ -1,4 +1,5 @@
 # Standard library imports
+import asyncio
 from typing import Any, Optional
 
 # Third-party imports
@@ -27,6 +28,8 @@ class HelperLoginService:
         self._api_hash = api_hash
         self._client: Any = None
         self._phone = ""
+        # One login at a time, a second one would take over the client
+        self._step = asyncio.Lock()
 
     async def logged_in(self) -> bool:
         return bool(await self._store.load())
@@ -34,57 +37,81 @@ class HelperLoginService:
     async def send_code(self, phone: str) -> None:
         """Ask Telegram to send a login code to the account.
 
-        Raises HelperLoginError when Telegram refuses the phone.
+        Raises HelperLoginError when Telegram refuses the phone or cannot be
+        reached. A code asked for earlier stops working.
         """
-        await self._drop_client()
-        client = TelegramClient(
-            StringSession(),
-            self._api_id,
-            self._api_hash,
-            receive_updates=False,
-        )
+        async with self._step:
+            await self._drop_client()
+            client = TelegramClient(
+                StringSession(),
+                self._api_id,
+                self._api_hash,
+                receive_updates=False,
+            )
+            sent = False
 
-        try:
-            await client.connect()
-            await client.send_code_request(phone)
-        except RPCError as error:
-            await client.disconnect()
-            raise HelperLoginError(_reason(error)) from error
+            try:
+                await client.connect()
+                await client.send_code_request(phone)
+                sent = True
+            except RPCError as error:
+                raise HelperLoginError(_reason(error)) from error
+            except OSError as error:
+                raise HelperLoginError("Telegram is unreachable") from error
+            finally:
+                # Also on cancellation, nothing else holds this client yet
+                if not sent:
+                    await client.disconnect()
 
-        self._client = client
-        self._phone = phone
+            self._client = client
+            self._phone = phone
 
     async def confirm(self, code: str, password: Optional[str]) -> str:
         """Finish the login and store the session; returns the account name.
 
-        Raises HelperLoginError when no code was requested, the code or the
-        password is wrong, or the account needs a password and none came.
+        Raises HelperLoginError when no code was requested, the code is
+        empty or wrong, the password is wrong, or the account needs a
+        password and none came. The stored session changes only after
+        Telegram accepts the login.
         """
-        if self._client is None:
-            raise HelperLoginError("request a code first")
+        async with self._step:
+            if self._client is None:
+                raise HelperLoginError("request a code first")
 
-        try:
+            # Telethon takes an empty code as a request to send a new one
+            if not code:
+                raise HelperLoginError("the code is empty")
+
             try:
-                await self._client.sign_in(self._phone, code)
-            except SessionPasswordNeededError:
-                if password is None:
-                    raise HelperLoginError(
-                        "the account has a two-step password, send it too"
-                    ) from None
+                try:
+                    await self._client.sign_in(self._phone, code)
+                except SessionPasswordNeededError:
+                    if password is None:
+                        raise HelperLoginError(
+                            "the account has a two-step password, send it too"
+                        ) from None
 
-                await self._client.sign_in(password=password)
+                    await self._client.sign_in(password=password)
 
-            account = await self._client.get_me()
-        except RPCError as error:
-            raise HelperLoginError(_reason(error)) from error
+                account = await self._client.get_me()
+            except RPCError as error:
+                raise HelperLoginError(_reason(error)) from error
+            except OSError as error:
+                raise HelperLoginError("Telegram is unreachable") from error
 
-        await self._store.save(self._client.session.save())
-        await self._drop_client()
+            if account is None:
+                raise HelperLoginError("Telegram did not accept the login")
 
-        return str(account.username or account.first_name or account.id)
+            # The client stays if the store fails
+            # the same code then finishes the login on the next call
+            await self._store.save(self._client.session.save())
+            await self._drop_client()
+
+            return str(account.username or account.first_name or account.id)
 
     async def close(self) -> None:
-        await self._drop_client()
+        async with self._step:
+            await self._drop_client()
 
     async def _drop_client(self) -> None:
         if self._client is not None:

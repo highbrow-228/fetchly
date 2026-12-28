@@ -10,6 +10,9 @@ from sqlalchemy import URL
 # Local imports
 from fetchly.links.enums import Platform
 
+# Names the logging module also accepts
+_LOG_LEVEL_ALIASES = {"WARN": "WARNING", "FATAL": "CRITICAL"}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -27,6 +30,13 @@ class Settings(BaseSettings):
             "Secret Telegram sends with every update; updates without it are"
             " rejected"
         )
+    )
+    admin_token: str = Field(
+        default="",
+        description=(
+            "Secret the endpoints that change the service ask for, as"
+            " `Authorization: Bearer <token>`; empty = they refuse everyone"
+        ),
     )
     owner_id: int = Field(
         description="Telegram user id of the only person allowed to use /stats"
@@ -315,15 +325,22 @@ class Settings(BaseSettings):
         description="Proxy URL for Facebook; empty = direct connection",
     )
 
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
+    log_level: Literal[
+        "NOTSET", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"
+    ] = Field(
         default="INFO",
         description="Minimum level of messages written to the log, e.g. INFO",
     )
 
     @field_validator("log_level", mode="before")
     @classmethod
-    def _upper(cls, value: object) -> object:
-        return value.upper() if isinstance(value, str) else value
+    def _level_name(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+
+        name = value.upper()
+
+        return _LOG_LEVEL_ALIASES.get(name, name)
 
     @field_validator("allowed_chats", "trusted_user_ids", mode="before")
     @classmethod
