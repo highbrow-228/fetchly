@@ -230,6 +230,21 @@ make lint     # isort, black, ruff, mypy
 make test     # юніт-тести, без Docker
 ```
 
+Інтеграційні тести ходять у справжні Redis і Postgres. Вони очищають обидва
+сховища, тому приймають лише тимчасові: з паролем `integration-only`, базою
+`fetchly_test`, порожні й не на портах бойового стека. `.env` вони не читають.
+
+```sh
+docker run --rm -d --name fetchly-it-redis -p 127.0.0.1:16379:6379 \
+  redis:8-alpine redis-server --requirepass integration-only --save ""
+docker run --rm -d --name fetchly-it-postgres -p 127.0.0.1:15432:5432 \
+  -e POSTGRES_USER=fetchly_test -e POSTGRES_PASSWORD=integration-only \
+  -e POSTGRES_DB=fetchly_test postgres:17-alpine
+FETCHLY_TEST_REDIS_PORT=16379 FETCHLY_TEST_POSTGRES_PORT=15432 \
+  uv run pytest -m integration
+docker stop fetchly-it-redis fetchly-it-postgres
+```
+
 Те саме GitHub Actions запускає на кожен pull request і на кожен push у `main`:
 `.github/workflows/checks.yml`.
 
