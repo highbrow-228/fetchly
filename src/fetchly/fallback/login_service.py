@@ -1,13 +1,13 @@
 # Standard library imports
 import asyncio
-from typing import Any, Optional
+from typing import Optional
 
 # Third-party imports
 from telethon import TelegramClient
 from telethon.errors import RPCError, SessionPasswordNeededError
-from telethon.sessions import StringSession
 
 # Local imports
+from fetchly.fallback.client import telegram_client
 from fetchly.fallback.errors import HelperLoginError
 from fetchly.fallback.session_store import HelperSessionStore
 
@@ -26,7 +26,7 @@ class HelperLoginService:
         self._store = store
         self._api_id = api_id
         self._api_hash = api_hash
-        self._client: Any = None
+        self._client: Optional[TelegramClient] = None
         self._phone = ""
         # One login at a time, a second one would take over the client
         self._step = asyncio.Lock()
@@ -42,11 +42,8 @@ class HelperLoginService:
         """
         async with self._step:
             await self._drop_client()
-            client = TelegramClient(
-                StringSession(),
-                self._api_id,
-                self._api_hash,
-                receive_updates=False,
+            client = telegram_client(
+                "", api_id=self._api_id, api_hash=self._api_hash
             )
             sent = False
 

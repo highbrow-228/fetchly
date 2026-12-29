@@ -18,8 +18,8 @@ from fetchly.extractors.gallerydl import GalleryDlExtractor
 from fetchly.extractors.models import ExtractorOptions, ProcessOutput
 from fetchly.extractors.workspace import Workspace
 from fetchly.extractors.ytdlp import YtDlpExtractor
+from fetchly.fallback.chain import build_helper
 from fetchly.fallback.errors import HelperError
-from fetchly.fallback.helper import build_helper
 from fetchly.fallback.session_store import HelperSessionStore
 from fetchly.queue.models import Job
 from fetchly.redis_client import create_redis
@@ -236,7 +236,7 @@ def test_helper_logs_in_to_telegram_with_the_real_api_hash(
             return False
 
     monkeypatch.setattr(
-        "fetchly.fallback.helper.TelegramClient", LoggedOutClient
+        "fetchly.fallback.client.TelegramClient", LoggedOutClient
     )
     session = StringSession()
     session.set_dc(2, "127.0.0.1", 443)
