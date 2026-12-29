@@ -16,7 +16,12 @@ def parse_link(raw: str) -> Optional[Link]:
     if "://" not in candidate:
         candidate = "https://" + candidate
 
-    parts = urlsplit(candidate)
+    try:
+        parts = urlsplit(candidate)
+    except ValueError:
+        # An unclosed IPv6 bracket and the like
+        return None
+
     host = (parts.hostname or "").lower()
     platform = platform_for_host(host)
     if platform is None or parts.scheme not in ("http", "https"):
