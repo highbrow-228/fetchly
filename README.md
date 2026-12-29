@@ -90,7 +90,7 @@ make deploy TAG=sha-1a2b3c4
 3. Робить `pg_dump` у `backups/` і перевіряє, що дамп не порожній і містить дані
    таблиць.
 4. Застосовує міграції.
-5. Перезапускає сервіси, зберігаючи число реплік воркера.
+5. Перезапускає сервіси, зберігаючи число реплік воркера (зупинені теж рахуються).
 6. Чекає, поки `/readyz` gateway і кожного воркера відповість 200, до
    `DEPLOY_READY_WAIT_SECONDS` (300).
 
@@ -153,7 +153,7 @@ make rollback TAG=sha-0f9e8d7
 | | `PAUSE_BASE_SECONDS`, `PAUSE_MAX_SECONDS` | пауза платформи після блокування: старт і стеля |
 | | `MAINTENANCE_INTERVAL_SECONDS`, `WORKER_STOP_GRACE_SECONDS` | обслуговування і час на завершення при зупинці |
 | | `WORKDIR_STALE_SECONDS` | вік, після якого покинуту теку завантаження видаляють; має бути довшим за найдовшу задачу |
-| | `JOB_EVENTS_RETENTION_MONTHS`, `DOWNLOADS_RETENTION_MONTHS` | скільки повних місяців, крім поточного, зберігаються хід задач (типово 1, тобто 31–61 день) і журнал завантажень (12); старші партиції видаляються безповоротно, 0 = не видаляти |
+| | `JOB_EVENTS_RETENTION_MONTHS`, `DOWNLOADS_RETENTION_MONTHS` | скільки повних місяців, крім поточного, зберігаються хід задач (типово 1: подія живе від 28 до 62 днів, бо видаляється цілий календарний місяць першого числа) і журнал завантажень (12); старші партиції видаляються безповоротно, 0 = не видаляти |
 | | `QUEUE_DEAD_MAX_LENGTH` | приблизна довжина мертвого stream (1000); найстаріші записи витісняються |
 | | `GATEWAY_SHUTDOWN_WAIT_SECONDS`, `GATEWAY_STOP_GRACE_SECONDS` | скільки gateway при зупинці доробляє прийняті оновлення; друге значення має бути більшим |
 | Запасний бот | `HELPER_BOT`, `HELPER_BOT_INSTAGRAM`, `HELPER_BOT_TIKTOK`, `HELPER_SESSION`, `HELPER_TIMEOUT_SECONDS` | кому пересилати невдалі посилання, сесія акаунта, час очікування |
@@ -293,12 +293,15 @@ curl -s -H "Authorization: Bearer $ADMIN_TOKEN" \
 поруч із назвою події та її полями. Тому:
 
 - таблиця чиститься сама: лишаються поточний місяць і `JOB_EVENTS_RETENTION_MONTHS`
-  попередніх (типово 1, тобто 31–61 день), старші партиції видаляються безповоротно;
+  календарних місяців (типово 1). Старші партиції видаляються цілими першого числа,
+  безповоротно, тож подія живе від 28 до 62 днів;
 - журнал завантажень `downloads` (без посилань) зберігається
   `DOWNLOADS_RETENTION_MONTHS` місяців (12);
 - мертвий stream із задачами, які не вдалися остаточно, теж містить посилання і
   обмежений `QUEUE_DEAD_MAX_LENGTH` записами (1000);
-- дампи з `make deploy` у `backups/` містять усе це разом. Старі дампи видаляйте самі.
+- дампи з `make deploy` у `backups/` – це копія Postgres, тобто `job_events` і
+  `downloads` разом; Redis із чергою і мертвим stream у дамп не входить. Файли може
+  читати лише власник. Старі дампи видаляйте самі.
 
 ## Розробка
 
@@ -319,6 +322,8 @@ docker run --rm -d --name fetchly-it-redis -p 127.0.0.1:16379:6379 \
 docker run --rm -d --name fetchly-it-postgres -p 127.0.0.1:15432:5432 \
   -e POSTGRES_USER=fetchly_test -e POSTGRES_PASSWORD=integration-only \
   -e POSTGRES_DB=fetchly_test postgres:17-alpine
+# Postgres приймає з'єднання не одразу
+until docker exec fetchly-it-postgres pg_isready -q -U fetchly_test; do sleep 1; done
 FETCHLY_TEST_REDIS_PORT=16379 FETCHLY_TEST_POSTGRES_PORT=15432 \
   uv run pytest -m integration
 docker stop fetchly-it-redis fetchly-it-postgres

@@ -331,9 +331,10 @@ class Settings(BaseSettings):
         default=1,
         ge=0,
         description=(
-            "Whole months of job events kept besides the current one, so 31"
-            " to 61 days; the events hold links and chat ids. Older"
-            " partitions are dropped for good; 0 = keep everything"
+            "Whole calendar months of job events kept besides the current"
+            " one; the events hold links and chat ids. Older partitions are"
+            " dropped for good on the first day of a month, so with 1 an"
+            " event lives 28 to 62 days; 0 = keep everything"
         ),
     )
     downloads_retention_months: int = Field(
