@@ -6,30 +6,37 @@ from fetchly.extractors.slideshow import build_slideshow
 from fetchly.materials.config import materials_settings
 
 
-async def photos_with_sound_as_video(
-    media: MediaResult, *, max_seconds: int, timeout_seconds: int
-) -> MediaResult:
-    """Photos that came with a sound track become one video.
+class PhotosWithSoundParser:
+    """Photos that came with a sound track become one video, however many
+    there are, the way the app plays them.
 
-    Returned as it is when there is no sound, when a video is among the
-    photos, or when ffmpeg could not make the video.
+    For one photo and for a story. Returned as it is when there is no
+    sound, when a video is among the photos, or when ffmpeg could not make
+    the video.
     """
-    if media.sound is None or any(
-        item.kind is not MediaKind.PHOTO for item in media.items
-    ):
-        return media
 
-    try:
-        video = await build_slideshow(
-            [item.path for item in media.items],
-            media.sound,
-            max_seconds=max_seconds,
-            timeout_seconds=min(
-                timeout_seconds, materials_settings.slideshow_timeout_seconds
-            ),
-        )
-    except (ExtractionTimeoutError, OSError):
-        # The photos are downloaded already, better them than nothing
-        return media
+    def __init__(self, *, max_seconds: int, timeout_seconds: int) -> None:
+        self._max_seconds = max_seconds
+        self._timeout_seconds = timeout_seconds
 
-    return media.model_copy(update={"items": [video]}) if video else media
+    async def parse(self, media: MediaResult) -> MediaResult:
+        if media.sound is None or any(
+            item.kind is not MediaKind.PHOTO for item in media.items
+        ):
+            return media
+
+        try:
+            video = await build_slideshow(
+                [item.path for item in media.items],
+                media.sound,
+                max_seconds=self._max_seconds,
+                timeout_seconds=min(
+                    self._timeout_seconds,
+                    materials_settings.slideshow_timeout_seconds,
+                ),
+            )
+        except (ExtractionTimeoutError, OSError):
+            # The photos are downloaded already, better them than nothing
+            return media
+
+        return media.model_copy(update={"items": [video]}) if video else media
