@@ -1,7 +1,7 @@
 # Standard library imports
 import asyncio
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 # Third-party imports
 import pytest
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 # Local imports
 from fetchly.db import DownloadRepository, JobEventRepository
+from fetchly.db.partitions import partition_ddl
 from fetchly.db.tables import Base
 from fetchly.extractors.enums import Result
 from fetchly.telemetry.models import LogEvent
@@ -185,3 +186,71 @@ def test_job_events_are_found_by_a_part_of_the_link(
     assert asyncio.run(scenario()) == [
         ("job-1", "extractor_failed", {"tool": "yt-dlp", "exit_code": 1})
     ]
+
+
+def test_old_partitions_are_dropped_and_the_kept_months_stay(
+    make_engine: Callable[[], AsyncEngine],
+) -> None:
+    this_month = datetime.now(UTC).date().replace(day=1)
+    last_month = (this_month - timedelta(days=1)).replace(day=1)
+    before_that = (last_month - timedelta(days=1)).replace(day=1)
+
+    async def scenario() -> tuple[list[str], list[str], int]:
+        engine = make_engine()
+        events = JobEventRepository(
+            async_sessionmaker(engine), partition_lock_id=1
+        )
+
+        try:
+            await events.ensure_partitions()
+
+            async with engine.begin() as connection:
+                for month in (last_month, before_that):
+                    await connection.execute(
+                        text(partition_ddl("job_events", month))
+                    )
+
+                await connection.execute(
+                    text(
+                        "INSERT INTO job_events (created_at, job_id, attempt,"
+                        " chat_id, message_id, platform, url, level, event,"
+                        " fields) VALUES (:at, 'old', 1, -1001, 7, 'tiktok',"
+                        " 'https://www.tiktok.com/@user/video/1', 'info',"
+                        " 'media_sent', '{}')"
+                    ),
+                    {"at": datetime.combine(before_that, time(), UTC)},
+                )
+
+            dropped = await events.drop_old_partitions(keep_months=1)
+
+            async with engine.connect() as connection:
+                rows = await connection.execute(
+                    text(_partitions("job_events"))
+                )
+                left = [row[0] for row in rows]
+                old_rows = await connection.scalar(
+                    text("SELECT count(*) FROM job_events")
+                )
+
+            # The next round has nothing left to drop
+            assert await events.drop_old_partitions(keep_months=1) == []
+
+            return dropped, left, int(old_rows or 0)
+        finally:
+            # The other tests expect only the partitions of the migrations
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text(f"DROP TABLE IF EXISTS job_events_{last_month:%Y_%m}")
+                )
+
+            await engine.dispose()
+
+    dropped, left, old_rows = asyncio.run(scenario())
+
+    assert dropped == [f"job_events_{before_that:%Y_%m}"]
+    assert f"job_events_{last_month:%Y_%m}" in left
+    assert f"job_events_{this_month:%Y_%m}" in left
+    assert f"job_events_{before_that:%Y_%m}" not in left
+    # The default partition is not a month and is never dropped
+    assert "job_events_default" in left
+    assert old_rows == 0

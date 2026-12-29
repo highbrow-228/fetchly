@@ -106,6 +106,7 @@ webhook на локальному сервері. Після `logOut` Telegram �
 | | `PAUSE_BASE_SECONDS`, `PAUSE_MAX_SECONDS` | пауза платформи після блокування: старт і стеля |
 | | `MAINTENANCE_INTERVAL_SECONDS`, `WORKER_STOP_GRACE_SECONDS` | обслуговування і час на завершення при зупинці |
 | | `WORKDIR_STALE_SECONDS` | вік, після якого покинуту теку завантаження видаляють; має бути довшим за найдовшу задачу |
+| | `JOB_EVENTS_RETENTION_MONTHS`, `DOWNLOADS_RETENTION_MONTHS` | скільки повних місяців, крім поточного, зберігаються хід задач (типово 1, тобто 31–61 день) і журнал завантажень (12); старші партиції видаляються безповоротно, 0 = не видаляти |
 | | `GATEWAY_SHUTDOWN_WAIT_SECONDS`, `GATEWAY_STOP_GRACE_SECONDS` | скільки gateway при зупинці доробляє прийняті оновлення; друге значення має бути більшим |
 | Запасний бот | `HELPER_BOT`, `HELPER_BOT_INSTAGRAM`, `HELPER_BOT_TIKTOK`, `HELPER_SESSION`, `HELPER_TIMEOUT_SECONDS` | кому пересилати невдалі посилання, сесія акаунта, час очікування |
 | Шляхи | `SHARED_DIR`, `COOKIES_DIR` | спільний том worker ↔ bot-api і тека cookies у контейнері |

@@ -7,7 +7,10 @@ from sqlalchemy import Integer, cast, func, insert, select
 # Local imports
 from fetchly.db.engine import SessionFactory
 from fetchly.db.models import PlatformStats
-from fetchly.db.partitions import ensure_month_partitions
+from fetchly.db.partitions import (
+    drop_month_partitions,
+    ensure_month_partitions,
+)
 from fetchly.db.tables import Download
 from fetchly.extractors.enums import Result
 
@@ -71,4 +74,15 @@ class DownloadRepository:
         """Create partitions for the current and the next month if missing."""
         await ensure_month_partitions(
             self._sessions, "downloads", lock_id=self._partition_lock_id
+        )
+
+    async def drop_old_partitions(self, keep_months: int) -> list[str]:
+        """Delete the rows of the months before the current one and the
+        `keep_months` before it. Returns the partitions dropped.
+        """
+        return await drop_month_partitions(
+            self._sessions,
+            "downloads",
+            keep_months=keep_months,
+            lock_id=self._partition_lock_id,
         )

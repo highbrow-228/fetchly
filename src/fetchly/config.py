@@ -327,6 +327,23 @@ class Settings(BaseSettings):
         ),
     )
 
+    job_events_retention_months: int = Field(
+        default=1,
+        ge=0,
+        description=(
+            "Whole months of job events kept besides the current one, so 31"
+            " to 61 days; the events hold links and chat ids. Older"
+            " partitions are dropped for good; 0 = keep everything"
+        ),
+    )
+    downloads_retention_months: int = Field(
+        default=12,
+        ge=0,
+        description=(
+            "Whole months of the download log kept besides the current one;"
+            " older partitions are dropped for good; 0 = keep everything"
+        ),
+    )
     workdir_stale_seconds: int = Field(
         default=21600,
         gt=0,

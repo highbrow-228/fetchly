@@ -138,6 +138,8 @@ async def run(settings: Settings) -> None:
             workspace,
             interval_seconds=settings.maintenance_interval_seconds,
             stale_seconds=settings.workdir_stale_seconds,
+            downloads_keep_months=settings.downloads_retention_months,
+            events_keep_months=settings.job_events_retention_months,
         )
 
         async def refresh_metrics() -> None:
