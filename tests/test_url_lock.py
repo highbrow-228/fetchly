@@ -19,8 +19,10 @@ from fetchly.extractors.workspace import Workspace
 from fetchly.materials.registry import build_parsers
 from fetchly.queue.models import Job
 from fetchly.telemetry.metrics import Metrics
+from fetchly.worker.fetcher import MediaFetcher
 from fetchly.worker.models import Outcome, Outgoing
 from fetchly.worker.processor import JobProcessor
+from fetchly.worker.url_lock import UrlLock
 
 _TTL_SECONDS = 0.3
 
@@ -153,18 +155,23 @@ async def _process(
         redis_password="redis-secret",
     )
     processor = JobProcessor(
-        redis=FakeRedis(lock),
         cache=EmptyCache(),
-        pauser=NeverPaused(),
-        registry=registry,
-        helper=None,
+        url_lock=UrlLock(
+            FakeRedis(lock),
+            ttl_seconds=_TTL_SECONDS,
+            wait_seconds=1,
+        ),
+        fetcher=MediaFetcher(
+            pauser=NeverPaused(),
+            registry=registry,
+            helper=None,
+            metrics=Metrics(),
+        ),
         parsers=build_parsers(settings),
         workspace=Workspace(tmp_path / "work", tmp_path / "cookies"),
         sender=FakeSender(),
         metrics=Metrics(),
         max_bytes=50_000_000,
-        lock_ttl_seconds=_TTL_SECONDS,
-        lock_wait_seconds=1,
     )
 
     return await processor.process(

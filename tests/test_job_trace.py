@@ -23,9 +23,11 @@ from fetchly.queue.models import Delivery, Job
 from fetchly.telemetry.metrics import Metrics
 from fetchly.telemetry.trace import collect_trace
 from fetchly.worker.consumer import Consumer
+from fetchly.worker.fetcher import MediaFetcher
 from fetchly.worker.models import Outgoing
 from fetchly.worker.processor import JobProcessor
 from fetchly.worker.reporter import Reporter
+from fetchly.worker.url_lock import UrlLock
 
 _STORY = "https://www.instagram.com/stories/some_user/3141592653589793238"
 
@@ -241,18 +243,23 @@ def _consume(
     )
     metrics, events = Metrics(), FakeEvents()
     processor = JobProcessor(
-        redis=FakeRedis(),
         cache=EmptyCache(),
-        pauser=NeverPaused(),
-        registry=ExtractorRegistry({Platform.INSTAGRAM: tools}),
-        helper=None,
+        url_lock=UrlLock(
+            FakeRedis(),
+            ttl_seconds=900,
+            wait_seconds=330,
+        ),
+        fetcher=MediaFetcher(
+            pauser=NeverPaused(),
+            registry=ExtractorRegistry({Platform.INSTAGRAM: tools}),
+            helper=None,
+            metrics=metrics,
+        ),
         parsers=build_parsers(settings),
         workspace=Workspace(tmp_path / "work", tmp_path / "cookies"),
         sender=FakeSender(),
         metrics=metrics,
         max_bytes=50_000_000,
-        lock_ttl_seconds=900,
-        lock_wait_seconds=330,
     )
     reporter = Reporter(
         bot=FakeBot(),

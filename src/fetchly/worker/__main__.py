@@ -37,10 +37,12 @@ from fetchly.telemetry.server import add_telemetry_routes, start_site
 from fetchly.worker.alerts import LoginAlert
 from fetchly.worker.consumer import Consumer
 from fetchly.worker.endpoints import add_job_routes
+from fetchly.worker.fetcher import MediaFetcher
 from fetchly.worker.maintenance import Maintenance
 from fetchly.worker.processor import JobProcessor
 from fetchly.worker.reporter import Reporter
 from fetchly.worker.sender import MediaSender
+from fetchly.worker.url_lock import UrlLock
 
 
 async def run(settings: Settings) -> None:
@@ -84,15 +86,24 @@ async def run(settings: Settings) -> None:
         )
 
         processor = JobProcessor(
-            redis=redis,
             cache=FileIdCache(
                 redis, MediaRepository(sessions), settings.cache_ttl_seconds
             ),
-            pauser=PlatformPauser(
-                redis, settings.pause_base_seconds, settings.pause_max_seconds
+            url_lock=UrlLock(
+                redis,
+                ttl_seconds=settings.url_lock_ttl_seconds,
+                wait_seconds=settings.url_lock_wait_seconds,
             ),
-            registry=build_registry(settings, workspace),
-            helper=helper,
+            fetcher=MediaFetcher(
+                pauser=PlatformPauser(
+                    redis,
+                    settings.pause_base_seconds,
+                    settings.pause_max_seconds,
+                ),
+                registry=build_registry(settings, workspace),
+                helper=helper,
+                metrics=metrics,
+            ),
             parsers=build_parsers(settings),
             workspace=workspace,
             sender=MediaSender(
@@ -107,8 +118,6 @@ async def run(settings: Settings) -> None:
             ),
             metrics=metrics,
             max_bytes=settings.max_file_size_bytes,
-            lock_ttl_seconds=settings.url_lock_ttl_seconds,
-            lock_wait_seconds=settings.url_lock_wait_seconds,
         )
 
         reporter = Reporter(

@@ -26,8 +26,10 @@ from fetchly.fallback.errors import HelperError, HelperLoggedOutError
 from fetchly.materials.registry import build_parsers
 from fetchly.queue.models import Job
 from fetchly.telemetry.metrics import Metrics
+from fetchly.worker.fetcher import MediaFetcher
 from fetchly.worker.models import Outcome, Outgoing
 from fetchly.worker.processor import JobProcessor
+from fetchly.worker.url_lock import UrlLock
 
 type RunProcess = Callable[[list[str], float], Awaitable[ProcessOutput]]
 
@@ -259,18 +261,23 @@ def _process(
         download_timeout_seconds=300,
     )
     processor = JobProcessor(
-        redis=FakeRedis(),
         cache=cache or EmptyCache(),
-        pauser=NeverPaused(),
-        registry=registry,
-        helper=helper,
+        url_lock=UrlLock(
+            FakeRedis(),
+            ttl_seconds=900,
+            wait_seconds=330,
+        ),
+        fetcher=MediaFetcher(
+            pauser=NeverPaused(),
+            registry=registry,
+            helper=helper,
+            metrics=Metrics(),
+        ),
         parsers=build_parsers(settings),
         workspace=Workspace(tmp_path / "work", tmp_path / "cookies"),
         sender=sender,
         metrics=Metrics(),
         max_bytes=max_bytes,
-        lock_ttl_seconds=900,
-        lock_wait_seconds=330,
     )
 
     return asyncio.run(processor.process(job))
