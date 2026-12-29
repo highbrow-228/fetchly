@@ -20,7 +20,7 @@ from fetchly.queue import JobQueue
 from fetchly.readiness import readiness_checks
 from fetchly.redis_client import create_redis
 from fetchly.telemetry import Metrics
-from fetchly.telemetry.server import add_telemetry_routes
+from fetchly.telemetry.server import ReadinessCheck, add_telemetry_routes
 
 
 @dataclass(frozen=True)
@@ -35,6 +35,9 @@ class Resources:
     # Has /healthz, /readyz and /metrics, a service adds its own routes
     # and starts it
     telemetry: web.Application
+    # What /readyz asks, by the name of the part
+    # a service adds what only it can tell
+    checks: dict[str, ReadinessCheck]
     # Set by SIGTERM and SIGINT
     stop: asyncio.Event
 
@@ -71,13 +74,9 @@ async def open_resources(settings: Settings) -> AsyncIterator[Resources]:
             metrics.queue_length.set(await queue.length())
             metrics.dead_length.set(await queue.dead_length())
 
+        checks = readiness_checks(redis, engine)
         telemetry = web.Application()
-        add_telemetry_routes(
-            telemetry,
-            metrics,
-            refresh_metrics,
-            readiness_checks(redis, engine),
-        )
+        add_telemetry_routes(telemetry, metrics, refresh_metrics, checks)
 
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -94,5 +93,6 @@ async def open_resources(settings: Settings) -> AsyncIterator[Resources]:
             queue=queue,
             metrics=metrics,
             telemetry=telemetry,
+            checks=checks,
             stop=stop,
         )

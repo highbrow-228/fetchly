@@ -9,6 +9,7 @@ from fetchly.gateway.access import ChatAccess
 from fetchly.gateway.app import build_dispatcher, build_webhook_app
 from fetchly.gateway.bootstrap import leave_cloud_api, register_webhook
 from fetchly.gateway.commands import StatsCommand
+from fetchly.gateway.errors import WebhookNotRegisteredError
 from fetchly.gateway.intake import LinkIntake
 from fetchly.gateway.membership import MembershipTracker
 from fetchly.queue import MessageTracker
@@ -48,6 +49,16 @@ async def run(settings: Settings) -> None:
             settings.owner_id,
         )
 
+        registered = asyncio.Event()
+
+        async def webhook() -> None:
+            if not registered.is_set():
+                raise WebhookNotRegisteredError
+
+        # Until Telegram knows the address no update comes
+        # a deploy must not call such a gateway ready
+        shared.checks["webhook"] = webhook
+
         telemetry_site = await start_site(
             shared.telemetry, settings.gateway_metrics_port
         )
@@ -74,6 +85,7 @@ async def run(settings: Settings) -> None:
             settings.webhook_secret.get_secret_value(),
             dispatcher.resolve_used_update_types(),
         )
+        registered.set()
 
         await shared.stop.wait()
 
