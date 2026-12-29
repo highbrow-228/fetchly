@@ -3,20 +3,11 @@ from pathlib import Path
 from typing import Optional
 
 # Local imports
+from fetchly.extractors.config import extractors_settings
 from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.models import MediaItem
 from fetchly.extractors.probe import probe_video
 from fetchly.extractors.process import run_process
-
-AUDIO_EXTENSIONS = frozenset({".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav"})
-# How long each photo stays on screen, in seconds
-_SLIDE_SECONDS = 3
-_FPS = 25
-# Longest side of the video in pixels
-# stills gain nothing from more
-_MAX_SIDE = 1280
-_FILE_NAME = "slideshow.mp4"
-_ROUND_FILE_NAME = "round.mp4"
 
 
 async def build_slideshow(
@@ -39,10 +30,10 @@ async def build_slideshow(
         return None
 
     width, height = _frame_size(first.width, first.height)
-    round_seconds = len(photos) * _SLIDE_SECONDS
+    round_seconds = len(photos) * extractors_settings.slide_seconds
     seconds = min(max(sound.duration or 0, round_seconds), max_seconds)
-    target = audio.with_name(_FILE_NAME)
-    one_round = audio.with_name(_ROUND_FILE_NAME)
+    target = audio.with_name(extractors_settings.slideshow_file_name)
+    one_round = audio.with_name(extractors_settings.slideshow_round_file_name)
 
     # Two steps, so the round is encoded once however long the sound is
     # First one round of the photos without sound
@@ -53,7 +44,8 @@ async def build_slideshow(
 
     command += [
         "-filter_complex", _filter(len(photos), width, height),
-        "-map", "[v]", "-frames:v", str(round_seconds * _FPS),
+        "-map", "[v]",
+        "-frames:v", str(round_seconds * extractors_settings.slideshow_fps),
         "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage",
         "-pix_fmt", "yuv420p",
         str(one_round),
@@ -89,8 +81,8 @@ async def build_slideshow(
 
 
 def _frame_size(width: int, height: int) -> tuple[int, int]:
-    """Size of the first photo within _MAX_SIDE; even, as H.264 needs."""
-    scale = min(1, _MAX_SIDE / max(width, height))
+    """Size of the first photo within the longest side, even as H.264 needs."""
+    scale = min(1, extractors_settings.slideshow_max_side / max(width, height))
 
     return max(2, round(width * scale / 2) * 2), max(
         2, round(height * scale / 2) * 2
@@ -99,13 +91,15 @@ def _frame_size(width: int, height: int) -> tuple[int, int]:
 
 def _filter(count: int, width: int, height: int) -> str:
     """Every photo fitted into the frame on black, shown in turn."""
-    frames = _SLIDE_SECONDS * _FPS
+    frames = (
+        extractors_settings.slide_seconds * extractors_settings.slideshow_fps
+    )
     fit = (
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
         # The one frame of the photo, repeated for the time of its slide
         f"loop=loop={frames - 1}:size=1:start=0,"
-        f"setpts=N/({_FPS}*TB),fps={_FPS}"
+        f"setpts=N/({extractors_settings.slideshow_fps}*TB),fps={extractors_settings.slideshow_fps}"
     )
     slides = "".join(f"[{index}:v]{fit}[s{index}];" for index in range(count))
     inputs = "".join(f"[s{index}]" for index in range(count))

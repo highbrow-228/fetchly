@@ -1,9 +1,10 @@
 # Standard library imports
 import asyncio
-from typing import Optional
+from typing import Any, Optional, Union
 
 # Third-party imports
 import pytest
+from structlog.testing import capture_logs
 
 # Local imports
 from fetchly.extractors.enums import Result
@@ -64,8 +65,22 @@ class FakeReporter:
         self.outcomes.append(outcome)
 
 
+class FakeEvents:
+    async def record(self, **attempt: Any) -> None:
+        return None
+
+
+class BrokenEvents:
+    async def record(self, **attempt: Any) -> None:
+        raise ConnectionError("database is down")
+
+
 def _consume(
-    error: Exception, *, attempt: int, max_attempts: int
+    error: Exception,
+    *,
+    attempt: int,
+    max_attempts: int,
+    events: Union[FakeEvents, BrokenEvents, None] = None,
 ) -> tuple[list[tuple[object, ...]], list[Outcome]]:
     """What the consumer did with a job that failed with the error on the given
     attempt: the queue calls and the reported outcomes.
@@ -87,6 +102,7 @@ def _consume(
             queue,
             FailingProcessor(error),
             reporter,
+            events or FakeEvents(),
             max_attempts=max_attempts,
             heartbeat_seconds=3600,
             idle_seconds=0,
@@ -168,3 +184,27 @@ def test_reported_detail_has_one_line_per_tool() -> None:
         "yt-dlp: error: [tiktok] 741: unable to extract data\n"
         "gallery-dl: [tiktok][error] region locked"
     ]
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_calls", "expected_results"),
+    [
+        (ExtractionError("yt-dlp"), [("retry", "5-0", 10)], []),
+        (NoMediaError("yt-dlp"), [("ack", "5-0")], [Result.NO_MEDIA]),
+    ],
+    ids=["retried", "finished"],
+)
+def test_job_goes_on_as_usual_when_its_events_cannot_be_saved(
+    error: Exception,
+    expected_calls: list[tuple[object, ...]],
+    expected_results: list[Result],
+) -> None:
+    with capture_logs() as logs:
+        calls, outcomes = _consume(
+            error, attempt=1, max_attempts=4, events=BrokenEvents()
+        )
+
+    assert calls == expected_calls
+    assert [outcome.result for outcome in outcomes] == expected_results
+    # consumer_error here would mean the failure left the job
+    assert "consumer_error" not in [entry["event"] for entry in logs]

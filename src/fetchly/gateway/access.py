@@ -3,14 +3,12 @@ from typing import Optional
 
 # Third-party imports
 from aiogram import Bot
-from aiogram.enums import ChatMemberStatus
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import ChatMemberRestricted
 from redis.asyncio import Redis
 
-# How long the answer "is a trusted user in this chat" is remembered
-PRESENCE_TTL_SECONDS = 600
-_ABSENT = (ChatMemberStatus.LEFT, ChatMemberStatus.KICKED)
+# Local imports
+from fetchly.gateway.config import gateway_settings
 
 
 class ChatAccess:
@@ -46,7 +44,9 @@ class ChatAccess:
             return bool(int(remembered))
 
         present = await self._has_trusted_user(chat_id)
-        await self._redis.set(key, int(present), ex=PRESENCE_TTL_SECONDS)
+        await self._redis.set(
+            key, int(present), ex=gateway_settings.presence_ttl_seconds
+        )
 
         return present
 
@@ -63,7 +63,7 @@ class ChatAccess:
             if isinstance(member, ChatMemberRestricted):
                 if member.is_member:
                     return True
-            elif member.status not in _ABSENT:
+            elif member.status not in gateway_settings.absent_statuses:
                 return True
 
         return False

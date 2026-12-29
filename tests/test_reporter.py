@@ -4,6 +4,7 @@ from typing import Any, Optional
 
 # Third-party imports
 import pytest
+from structlog.testing import capture_logs
 
 # Local imports
 from fetchly.extractors.enums import Result
@@ -45,8 +46,11 @@ class FakeChats:
 
 
 class FakeDownloads:
+    def __init__(self) -> None:
+        self.rows: list[dict[str, Any]] = []
+
     async def record(self, **row: Any) -> None:
-        return None
+        self.rows.append(row)
 
 
 class FakeLoginAlert:
@@ -57,14 +61,14 @@ class FakeLoginAlert:
         return None
 
 
-def _replies(outcome: Outcome) -> list[tuple[int, str, int]]:
-    """What the chat got as text after a job ended with the outcome."""
-    bot = FakeBot()
+def _report(outcome: Outcome) -> tuple[FakeBot, FakeDownloads]:
+    """The chat and the downloads table after a job ended with the outcome."""
+    bot, downloads = FakeBot(), FakeDownloads()
     reporter = Reporter(
         bot=bot,
         tracker=FakeTracker(),
         chats=FakeChats(),
-        downloads=FakeDownloads(),
+        downloads=downloads,
         metrics=Metrics(),
         login_alert=FakeLoginAlert(),
     )
@@ -74,8 +78,16 @@ def _replies(outcome: Outcome) -> list[tuple[int, str, int]]:
         message_id=7,
         platform=Platform.TIKTOK,
         url="https://www.tiktok.com/@user/video/7412345678901234567",
+        id="job-1",
     )
     asyncio.run(reporter.report(job, outcome))
+
+    return bot, downloads
+
+
+def _replies(outcome: Outcome) -> list[tuple[int, str, int]]:
+    """What the chat got as text after a job ended with the outcome."""
+    bot, _ = _report(outcome)
 
     return bot.replies
 
@@ -149,3 +161,57 @@ def test_successful_job_gets_no_text_reply() -> None:
     outcome = Outcome(result=Result.OK, detail="yt-dlp: error: first")
 
     assert _replies(outcome) == []
+
+
+def test_finished_job_is_stored_and_logged_with_all_of_its_outcome() -> None:
+    outcome = Outcome(
+        result=Result.OK,
+        own_failure=Result.FAILED,
+        detail="yt-dlp: error: first",
+        duration_ms=1500,
+        size_bytes=2048,
+    )
+
+    with capture_logs() as logs:
+        _, downloads = _report(outcome)
+
+    assert downloads.rows == [
+        {
+            "job_id": "job-1",
+            "chat_id": -1001,
+            "platform": "tiktok",
+            "result": "ok",
+            "duration_ms": 1500,
+            "size_bytes": 2048,
+            "from_cache": False,
+        }
+    ]
+    assert logs == [
+        {
+            "event": "job_finished",
+            "log_level": "info",
+            "chat_id": -1001,
+            "platform": "tiktok",
+            "result": "ok",
+            "from_cache": False,
+            "own_failure": "failed",
+            "helper_refused": False,
+            "detail": "yt-dlp: error: first",
+            "duration_ms": 1500,
+            "size_bytes": 2048,
+        }
+    ]
+
+
+def test_link_quoted_by_the_helper_is_not_logged() -> None:
+    # The helper writes its own text and may repeat the link in it
+    link = "https://www.tiktok.com/@user/video/7412345678901234567"
+    outcome = Outcome(
+        result=Result.FAILED, helper_refusal=f"Помилка: {link} недоступне"
+    )
+
+    with capture_logs() as logs:
+        _report(outcome)
+
+    assert [entry["event"] for entry in logs] == ["job_finished"]
+    assert link not in str(logs)

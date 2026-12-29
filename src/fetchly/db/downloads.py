@@ -1,27 +1,28 @@
 # Standard library imports
-from datetime import UTC, date, datetime, timedelta
+from datetime import datetime
 
 # Third-party imports
-from sqlalchemy import Integer, cast, func, insert, select, text
+from sqlalchemy import Integer, cast, func, insert, select
 
 # Local imports
 from fetchly.db.engine import SessionFactory
 from fetchly.db.models import PlatformStats
+from fetchly.db.partitions import ensure_month_partitions
 from fetchly.db.tables import Download
 from fetchly.extractors.enums import Result
 
-# Arbitrary constant
-# serializes partition DDL across workers
-_PARTITION_LOCK_ID = 7_081_901
-
 
 class DownloadRepository:
-    def __init__(self, sessions: SessionFactory) -> None:
+    def __init__(
+        self, sessions: SessionFactory, *, partition_lock_id: int
+    ) -> None:
         self._sessions = sessions
+        self._partition_lock_id = partition_lock_id
 
     async def record(
         self,
         *,
+        job_id: str,
         chat_id: int,
         platform: str,
         result: Result,
@@ -30,6 +31,7 @@ class DownloadRepository:
         from_cache: bool,
     ) -> None:
         statement = insert(Download).values(
+            job_id=job_id,
             chat_id=chat_id,
             platform=platform,
             result=result.value,
@@ -67,27 +69,6 @@ class DownloadRepository:
 
     async def ensure_partitions(self) -> None:
         """Create partitions for the current and the next month if missing."""
-        this_month = datetime.now(UTC).date().replace(day=1)
-
-        async with self._sessions.begin() as session:
-            await session.execute(
-                text("SELECT pg_advisory_xact_lock(:id)"),
-                {"id": _PARTITION_LOCK_ID},
-            )
-
-            for start in (this_month, _next_month(this_month)):
-                await session.execute(text(partition_ddl(start)))
-
-
-def partition_ddl(start: date) -> str:
-    end = _next_month(start)
-
-    return (
-        f"CREATE TABLE IF NOT EXISTS downloads_{start:%Y_%m} PARTITION OF"
-        f" downloads FOR VALUES FROM ('{start.isoformat()}') TO"
-        f" ('{end.isoformat()}')"
-    )
-
-
-def _next_month(day: date) -> date:
-    return (day.replace(day=28) + timedelta(days=4)).replace(day=1)
+        await ensure_month_partitions(
+            self._sessions, "downloads", lock_id=self._partition_lock_id
+        )

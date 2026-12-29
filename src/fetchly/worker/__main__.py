@@ -11,7 +11,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from fetchly.botapi import create_bot
 from fetchly.cache import FileIdCache
 from fetchly.config import Settings
-from fetchly.db import ChatRepository, DownloadRepository, MediaRepository
+from fetchly.db import (
+    ChatRepository,
+    DownloadRepository,
+    JobEventRepository,
+    MediaRepository,
+)
 from fetchly.extractors import Workspace, build_registry
 from fetchly.fallback import (
     HelperLoginService,
@@ -19,6 +24,7 @@ from fetchly.fallback import (
     add_helper_routes,
     build_helper,
 )
+from fetchly.materials.registry import build_parsers
 from fetchly.queue import JobQueue, MessageTracker
 from fetchly.ratelimit import PlatformPauser, SendLimiter
 from fetchly.redis_client import create_redis
@@ -26,6 +32,7 @@ from fetchly.telemetry import Metrics, setup_logging
 from fetchly.telemetry.server import add_telemetry_routes, start_site
 from fetchly.worker.alerts import LoginAlert
 from fetchly.worker.consumer import Consumer
+from fetchly.worker.endpoints import add_job_routes
 from fetchly.worker.maintenance import Maintenance
 from fetchly.worker.processor import JobProcessor
 from fetchly.worker.reporter import Reporter
@@ -34,11 +41,21 @@ from fetchly.worker.sender import MediaSender
 
 async def run(settings: Settings) -> None:
     redis = create_redis(settings)
-    engine = create_async_engine(settings.postgres_url, pool_pre_ping=True)
+    engine = create_async_engine(
+        settings.postgres_url,
+        pool_pre_ping=True,
+        # A failed statement would print its values, links among them
+        hide_parameters=True,
+    )
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     bot = create_bot(settings)
     metrics = Metrics()
-    downloads = DownloadRepository(sessions)
+    downloads = DownloadRepository(
+        sessions, partition_lock_id=settings.partition_lock_id
+    )
+    events = JobEventRepository(
+        sessions, partition_lock_id=settings.partition_lock_id
+    )
     workspace = Workspace(settings.shared_dir, settings.cookies_dir)
 
     helper_sessions = HelperSessionStore(redis, settings.helper_session)
@@ -66,6 +83,7 @@ async def run(settings: Settings) -> None:
         ),
         registry=build_registry(settings, workspace),
         helper=helper,
+        parsers=build_parsers(settings),
         workspace=workspace,
         sender=MediaSender(
             bot,
@@ -96,6 +114,7 @@ async def run(settings: Settings) -> None:
         queue,
         processor,
         reporter,
+        events,
         max_attempts=settings.job_max_attempts,
         heartbeat_seconds=settings.job_heartbeat_seconds,
         idle_seconds=settings.queue_block_seconds,
@@ -103,6 +122,7 @@ async def run(settings: Settings) -> None:
 
     maintenance = Maintenance(
         downloads,
+        events,
         workspace,
         interval_seconds=settings.maintenance_interval_seconds,
         stale_seconds=settings.url_lock_ttl_seconds,
@@ -120,6 +140,7 @@ async def run(settings: Settings) -> None:
         helper,
         admin_token=settings.admin_token,
     )
+    add_job_routes(telemetry, events, admin_token=settings.admin_token)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

@@ -5,8 +5,9 @@ import time
 # Third-party imports
 from redis.asyncio import Redis
 
-CHAT_WINDOW_SECONDS = 60
-GLOBAL_WINDOW_SECONDS = 1
+# Local imports
+from fetchly.ratelimit.config import ratelimit_settings
+from fetchly.ratelimit.window import per_window
 
 
 class SendLimiter:
@@ -14,20 +15,28 @@ class SendLimiter:
         self, redis: Redis, chat_per_minute: int, global_per_second: int
     ) -> None:
         self._redis = redis
-        self._chat_limit = chat_per_minute
-        self._global_limit = global_per_second
+        self._chat_limit = per_window(
+            chat_per_minute,
+            ratelimit_settings.send_chat_window_seconds,
+            unit_seconds=60,
+        )
+        self._global_limit = per_window(
+            global_per_second,
+            ratelimit_settings.send_global_window_seconds,
+            unit_seconds=1,
+        )
 
     async def acquire(self, chat_id: int, messages: int) -> None:
         """Wait until `messages` more messages fit into both limits."""
         await self._wait(
             f"fetchly:send:chat:{chat_id}",
-            CHAT_WINDOW_SECONDS,
+            ratelimit_settings.send_chat_window_seconds,
             self._chat_limit,
             messages,
         )
         await self._wait(
             "fetchly:send:global",
-            GLOBAL_WINDOW_SECONDS,
+            ratelimit_settings.send_global_window_seconds,
             self._global_limit,
             messages,
         )
@@ -45,7 +54,9 @@ class SendLimiter:
                 pipe.expire(key, window * 2)
                 used, _ = await pipe.execute()
 
-            if int(used) <= limit:
+            # An album larger than the limit goes alone in an empty window
+            # otherwise it would wait forever
+            if int(used) <= limit or int(used) == cost:
                 return
 
             await self._redis.decrby(key, cost)

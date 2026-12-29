@@ -1,6 +1,3 @@
-# Standard library imports
-import hmac
-
 # Third-party imports
 from aiohttp import web
 from pydantic import ValidationError
@@ -15,8 +12,7 @@ from fetchly.fallback.models import (
     LoginResult,
     LoginStart,
 )
-
-_BEARER = "Bearer "
+from fetchly.telemetry.auth import forbidden, has_admin_token
 
 
 def add_helper_routes(
@@ -31,24 +27,14 @@ def add_helper_routes(
     An empty admin_token refuses every caller.
     """
 
-    def allowed(request: web.Request) -> bool:
-        given = request.headers.get("Authorization", "")
-        if not admin_token or not given.startswith(_BEARER):
-            return False
-
-        # aiohttp keeps bytes that are not UTF-8 as surrogates
-        token = given.removeprefix(_BEARER).encode(errors="surrogateescape")
-
-        return hmac.compare_digest(token, admin_token.encode())
-
     async def state(_: web.Request) -> web.Response:
         body = HelperState(logged_in=await login.logged_in(), bots=helper.bots)
 
         return web.json_response(body.model_dump(mode="json"))
 
     async def send_code(request: web.Request) -> web.Response:
-        if not allowed(request):
-            return _forbidden()
+        if not has_admin_token(request, admin_token):
+            return forbidden()
 
         try:
             start = LoginStart.model_validate_json(await request.read())
@@ -59,8 +45,8 @@ def add_helper_routes(
         return web.Response(status=204)
 
     async def confirm(request: web.Request) -> web.Response:
-        if not allowed(request):
-            return _forbidden()
+        if not has_admin_token(request, admin_token):
+            return forbidden()
 
         try:
             answer = LoginCode.model_validate_json(await request.read())
@@ -79,10 +65,3 @@ def add_helper_routes(
 
 def _refused(error: Exception) -> web.Response:
     return web.json_response({"detail": str(error)}, status=400)
-
-
-def _forbidden() -> web.Response:
-    return web.json_response(
-        {"detail": "the admin token is missing or wrong"},
-        status=403,
-    )

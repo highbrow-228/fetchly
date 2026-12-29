@@ -70,6 +70,34 @@ class LinkAlias(Base):
     media_id: Mapped[str] = mapped_column(String(128))
 
 
+class JobEvent(Base):
+    """What happened to a job, one row per log event of an attempt;
+    range-partitioned by month on created_at.
+    """
+
+    __tablename__ = "job_events"
+    __table_args__ = (
+        Index("ix_job_events_job", "job_id", "created_at"),
+        Index("ix_job_events_event", "event", "created_at"),
+        {"postgresql_partition_by": "RANGE (created_at)"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    # When the event was logged, not when the row was written
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), primary_key=True
+    )
+    job_id: Mapped[str] = mapped_column(String(32))
+    attempt: Mapped[int] = mapped_column(Integer)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    platform: Mapped[str] = mapped_column(String(16))
+    url: Mapped[str] = mapped_column(Text)
+    level: Mapped[str] = mapped_column(String(16))
+    event: Mapped[str] = mapped_column(String(64))
+    fields: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class Download(Base):
     """Download log, range-partitioned by month on created_at."""
 
@@ -89,3 +117,5 @@ class Download(Base):
     duration_ms: Mapped[int] = mapped_column(Integer)
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     from_cache: Mapped[bool] = mapped_column(Boolean)
+    # None in the rows written before jobs had an id
+    job_id: Mapped[Optional[str]] = mapped_column(String(32))

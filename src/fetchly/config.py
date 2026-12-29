@@ -31,6 +31,11 @@ class Settings(BaseSettings):
             " rejected"
         )
     )
+    webhook_path: str = Field(
+        default="/webhook",
+        pattern=r"^/",
+        description="Path of the gateway Telegram sends the updates to",
+    )
     admin_token: str = Field(
         default="",
         description=(
@@ -100,9 +105,26 @@ class Settings(BaseSettings):
     postgres_db: str = Field(
         default="fetchly", description="Postgres database name"
     )
+    partition_lock_id: int = Field(
+        default=7_081_901,
+        description=(
+            "Postgres advisory lock that serializes partition DDL across"
+            " workers; an arbitrary number no other user of the database"
+            " takes"
+        ),
+    )
     redis_host: str = Field(default="redis", description="Redis host")
     redis_port: int = Field(default=63790, description="Redis port")
     redis_password: str = Field(description="Redis password")
+    redis_socket_timeout_margin_seconds: int = Field(
+        default=5,
+        ge=0,
+        description=(
+            "Seconds the Redis socket waits longer than the blocking queue"
+            " read; the read must end on the server first, otherwise the"
+            " client gives up on the socket"
+        ),
+    )
 
     # Intake limits
     user_rate_per_minute: int = Field(
@@ -376,7 +398,10 @@ class Settings(BaseSettings):
 
     @property
     def webhook_url(self) -> str:
-        return f"http://{self.gateway_host}:{self.gateway_port}{WEBHOOK_PATH}"
+        return (
+            f"http://{self.gateway_host}:{self.gateway_port}"
+            f"{self.webhook_path}"
+        )
 
     @property
     def max_file_size_bytes(self) -> int:
@@ -392,6 +417,3 @@ class Settings(BaseSettings):
             Platform.REDDIT: self.proxy_reddit,
             Platform.FACEBOOK: self.proxy_facebook,
         }
-
-
-WEBHOOK_PATH = "/webhook"

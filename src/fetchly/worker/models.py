@@ -6,8 +6,10 @@ from pydantic import BaseModel, Field
 
 # Local imports
 from fetchly.cache.models import CachedItem
+from fetchly.db.models import JobEventRecord
 from fetchly.extractors.enums import MediaKind, Result
 from fetchly.extractors.models import MediaItem
+from fetchly.telemetry.config import telemetry_settings
 
 
 class Outcome(BaseModel, frozen=True):
@@ -93,3 +95,47 @@ class Outgoing(BaseModel, frozen=True):
     @classmethod
     def from_cache(cls, item: CachedItem) -> "Outgoing":
         return cls(kind=item.kind, media=item.file_id)
+
+
+class SendProgress(BaseModel, frozen=True):
+    total: int = Field(
+        description=(
+            "How many files the post had when the progress was saved; a"
+            " retry that finds another number starts over"
+        )
+    )
+    items: list[CachedItem] = Field(
+        description="Files already in the chat, in the order they were sent"
+    )
+
+
+class JobEventFilter(BaseModel, frozen=True):
+    job_id: Optional[str] = Field(
+        default=None, description="Only the events of this job"
+    )
+    url: Optional[str] = Field(
+        default=None,
+        description="Only the jobs whose link contains this text",
+    )
+    platform: Optional[str] = Field(
+        default=None, description="Only this platform, e.g. instagram"
+    )
+    event: Optional[str] = Field(
+        default=None,
+        description="Only the events with this name, e.g. extractor_failed",
+    )
+    level: Optional[str] = Field(
+        default=None, description="Only this log level, e.g. warning"
+    )
+    limit: int = Field(
+        default=telemetry_settings.events_page_size,
+        ge=1,
+        le=telemetry_settings.events_max_page_size,
+        description="How many of the newest matching events to return",
+    )
+
+
+class JobEvents(BaseModel, frozen=True):
+    events: list[JobEventRecord] = Field(
+        description="The matching events, oldest first"
+    )

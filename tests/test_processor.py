@@ -1,28 +1,36 @@
 # Standard library imports
 import asyncio
+import json
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Optional, Union
 
 # Third-party imports
 import pytest
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import SendVideo
 from structlog.testing import capture_logs
 
 # Local imports
 from fetchly.cache.models import CachedItem, CachedMedia
+from fetchly.config import Settings
 from fetchly.extractors.enums import MediaKind, Result
 from fetchly.extractors.errors import (
     ExtractionError,
     MediaTooLargeError,
     MediaTooLongError,
 )
-from fetchly.extractors.models import MediaItem, MediaResult
+from fetchly.extractors.models import MediaItem, MediaResult, ProcessOutput
 from fetchly.extractors.workspace import Workspace
 from fetchly.fallback.errors import HelperError, HelperLoggedOutError
 from fetchly.links.enums import Platform
+from fetchly.materials.registry import build_parsers
 from fetchly.queue.models import Job
 from fetchly.telemetry.metrics import Metrics
 from fetchly.worker.models import Outcome, Outgoing
 from fetchly.worker.processor import JobProcessor
+
+type RunProcess = Callable[[list[str], float], Awaitable[ProcessOutput]]
 
 
 class FakeLock:
@@ -53,9 +61,28 @@ class EmptyCache:
         return None
 
 
+class FilledCache(EmptyCache):
+    """Has a video for every link until it is told to forget it."""
+
+    def __init__(self) -> None:
+        self._media: Optional[CachedMedia] = CachedMedia(
+            items=[CachedItem(kind=MediaKind.VIDEO, file_id="cached-id")],
+            caption="",
+        )
+
+    async def get(self, url: str) -> Optional[CachedMedia]:
+        return self._media
+
+    async def forget(self, url: str) -> None:
+        self._media = None
+
+
 class NeverPaused:
     async def is_paused(self, platform: Platform) -> bool:
         return False
+
+    async def succeeded(self, platform: Platform) -> None:
+        return None
 
 
 class FailingRegistry:
@@ -64,6 +91,14 @@ class FailingRegistry:
 
     async def extract(self, platform: Platform, url: str) -> MediaResult:
         raise self._error
+
+
+class FakeRegistry:
+    def __init__(self, media: MediaResult) -> None:
+        self._media = media
+
+    async def extract(self, platform: Platform, url: str) -> MediaResult:
+        return self._media
 
 
 class FakeHelper:
@@ -90,15 +125,32 @@ class FailingHelper:
 class FakeSender:
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.kinds: list[MediaKind] = []
 
     async def send(
         self, job: Job, items: list[Outgoing], caption: Optional[str] = None
     ) -> list[CachedItem]:
         self.sent += [item.media for item in items]
+        self.kinds += [item.kind for item in items]
 
         return [
             CachedItem(kind=item.kind, file_id="file-id") for item in items
         ]
+
+
+class StaleFileIdSender(FakeSender):
+    """Telegram no longer knows the cached file."""
+
+    async def send(
+        self, job: Job, items: list[Outgoing], caption: Optional[str] = None
+    ) -> list[CachedItem]:
+        if [item.media for item in items] == ["cached-id"]:
+            raise TelegramBadRequest(
+                SendVideo(chat_id=job.chat_id, video="cached-id"),
+                "Bad Request: wrong file identifier/HTTP URL specified",
+            )
+
+        return await super().send(job, items, caption)
 
 
 def _job(attempt: int) -> Job:
@@ -130,23 +182,94 @@ def _helper(tmp_path: Path) -> FakeHelper:
     )
 
 
+def _downloaded(
+    tmp_path: Path, photos: list[str], *, is_story: bool
+) -> MediaResult:
+    """Photos of a TikTok post with a sound, 1 byte each."""
+    workdir = tmp_path / "downloaded"
+    workdir.mkdir()
+    for name in photos:
+        (workdir / name).write_bytes(b"p")
+
+    return MediaResult(
+        platform=Platform.TIKTOK,
+        media_id="741",
+        extractor="gallery-dl",
+        items=[
+            MediaItem(kind=MediaKind.PHOTO, path=workdir / name)
+            for name in photos
+        ],
+        workdir=workdir,
+        sound=workdir / "sound.mp3",
+        is_story=is_story,
+    )
+
+
+def _write_output(command: list[str]) -> None:
+    Path(command[-1]).write_bytes(b"video")
+
+
+async def _make_video(
+    command: list[str], timeout_seconds: float
+) -> ProcessOutput:
+    """Stands in for ffprobe and ffmpeg; the made video has 5 bytes."""
+    if command[0] == "ffmpeg":
+        _write_output(command)
+
+    probed = {
+        "streams": [{"width": 720, "height": 1280}],
+        "format": {"duration": "12.0"},
+    }
+
+    return ProcessOutput(returncode=0, stdout=json.dumps(probed), stderr="")
+
+
+async def _crash(command: list[str], timeout_seconds: float) -> ProcessOutput:
+    raise RuntimeError("unexpected")
+
+
+def _use_tools(
+    monkeypatch: pytest.MonkeyPatch, run_process: RunProcess
+) -> None:
+    for module in ("slideshow", "probe"):
+        monkeypatch.setattr(
+            f"fetchly.extractors.{module}.run_process", run_process
+        )
+
+
 def _process(
     tmp_path: Path,
     job: Job,
-    error: ExtractionError,
-    helper: Union[FakeHelper, FailingHelper],
+    registry: Union[FakeRegistry, FailingRegistry],
+    helper: Union[FakeHelper, FailingHelper, None],
     sender: FakeSender,
+    *,
+    max_bytes: int = 50_000_000,
+    cache: Optional[EmptyCache] = None,
 ) -> Outcome:
+    settings = Settings(
+        _env_file=None,
+        bot_token="123456:token",
+        telegram_api_id=12345,
+        telegram_api_hash="api-hash",
+        webhook_secret="webhook-secret",
+        owner_id=1001,
+        postgres_password="postgres-secret",
+        redis_password="redis-secret",
+        max_duration_seconds=900,
+        download_timeout_seconds=300,
+    )
     processor = JobProcessor(
         redis=FakeRedis(),
-        cache=EmptyCache(),
+        cache=cache or EmptyCache(),
         pauser=NeverPaused(),
-        registry=FailingRegistry(error),
+        registry=registry,
         helper=helper,
+        parsers=build_parsers(settings),
         workspace=Workspace(tmp_path / "work", tmp_path / "cookies"),
         sender=sender,
         metrics=Metrics(),
-        max_bytes=50_000_000,
+        max_bytes=max_bytes,
         lock_ttl_seconds=900,
         lock_wait_seconds=330,
     )
@@ -163,7 +286,11 @@ def test_helper_is_asked_on_every_attempt_the_download_fails(
     video = (tmp_path / "from-helper" / "001.mp4").as_uri()
 
     outcome = _process(
-        tmp_path, job, ExtractionError("yt-dlp"), helper, sender
+        tmp_path,
+        job,
+        FailingRegistry(ExtractionError("yt-dlp")),
+        helper,
+        sender,
     )
 
     assert helper.asked == [job]
@@ -183,7 +310,7 @@ def test_own_limits_are_never_sent_to_a_helper(
     helper, sender = _helper(tmp_path), FakeSender()
 
     with pytest.raises(type(error)):
-        _process(tmp_path, _job(1), error, helper, sender)
+        _process(tmp_path, _job(1), FailingRegistry(error), helper, sender)
 
     assert (helper.asked, sender.sent) == ([], [])
 
@@ -202,7 +329,122 @@ def test_only_a_helper_that_is_logged_in_is_reported_as_failed(
     error, sender = ExtractionError("yt-dlp"), FakeSender()
 
     with capture_logs() as logs, pytest.raises(ExtractionError) as raised:
-        _process(tmp_path, _job(1), error, FailingHelper(failure), sender)
+        _process(
+            tmp_path,
+            _job(1),
+            FailingRegistry(error),
+            FailingHelper(failure),
+            sender,
+        )
 
     assert raised.value is error
     assert [(entry["event"], entry["log_level"]) for entry in logs] == events
+
+
+@pytest.mark.parametrize(
+    ("photos", "is_story", "expected"),
+    [
+        (["01.jpg", "02.jpg"], False, [MediaKind.PHOTO, MediaKind.PHOTO]),
+        (["01.jpg", "02.jpg"], True, [MediaKind.VIDEO]),
+        (["01.jpg"], False, [MediaKind.VIDEO]),
+    ],
+    ids=["photos of a post", "photos of a story", "one photo of a post"],
+)
+def test_photos_with_sound_are_sent_as_a_video_for_a_story_or_one_photo(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    photos: list[str],
+    is_story: bool,
+    expected: list[MediaKind],
+) -> None:
+    _use_tools(monkeypatch, _make_video)
+    media = _downloaded(tmp_path, photos, is_story=is_story)
+    sender = FakeSender()
+
+    outcome = _process(tmp_path, _job(1), FakeRegistry(media), None, sender)
+
+    assert (outcome.result, sender.kinds) == (Result.OK, expected)
+
+
+def test_video_made_of_small_photos_is_held_to_the_size_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _use_tools(monkeypatch, _make_video)
+    media = _downloaded(tmp_path, ["01.jpg"], is_story=False)
+    sender = FakeSender()
+
+    # The photo has 1 byte, the video 5
+    with pytest.raises(MediaTooLargeError):
+        _process(
+            tmp_path,
+            _job(1),
+            FakeRegistry(media),
+            None,
+            sender,
+            max_bytes=4,
+        )
+
+    assert sender.sent == []
+
+
+def test_downloaded_files_are_deleted_when_the_parser_crashes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _use_tools(monkeypatch, _crash)
+    media = _downloaded(tmp_path, ["01.jpg"], is_story=False)
+
+    with pytest.raises(RuntimeError, match="unexpected"):
+        _process(tmp_path, _job(1), FakeRegistry(media), None, FakeSender())
+
+    assert not media.workdir.exists()
+
+
+def test_media_sent_from_the_cache_is_logged_as_such(tmp_path: Path) -> None:
+    sender = FakeSender()
+
+    with capture_logs() as logs:
+        outcome = _process(
+            tmp_path,
+            _job(1),
+            FailingRegistry(ExtractionError("yt-dlp")),
+            None,
+            sender,
+            cache=FilledCache(),
+        )
+
+    assert (outcome.from_cache, sender.sent) == (True, ["cached-id"])
+    assert logs == [
+        {
+            "event": "cache_hit",
+            "log_level": "info",
+            "platform": "tiktok",
+            "items": ["video"],
+        }
+    ]
+
+
+def test_stale_cached_file_is_logged_before_the_new_download(
+    tmp_path: Path,
+) -> None:
+    media = _downloaded(tmp_path, ["01.jpg", "02.jpg"], is_story=False)
+    sender = StaleFileIdSender()
+
+    with capture_logs() as logs:
+        outcome = _process(
+            tmp_path,
+            _job(1),
+            FakeRegistry(media),
+            None,
+            sender,
+            cache=FilledCache(),
+        )
+
+    assert (outcome.from_cache, sender.kinds) == (
+        False,
+        [MediaKind.PHOTO, MediaKind.PHOTO],
+    )
+    assert [entry["event"] for entry in logs] == [
+        "cache_stale",
+        "material_parsed",
+        "media_sent",
+    ]

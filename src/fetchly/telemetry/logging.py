@@ -5,6 +5,9 @@ import sys
 # Third-party imports
 import structlog
 
+# Local imports
+from fetchly.telemetry.trace import collect_trace
+
 
 def setup_logging(level: str) -> None:
     shared: list[structlog.types.Processor] = [
@@ -18,6 +21,8 @@ def setup_logging(level: str) -> None:
     structlog.configure(
         processors=[
             *shared,
+            # After the shared ones, so the traceback is already a text
+            collect_trace,
             structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
         ],
         logger_factory=structlog.stdlib.LoggerFactory(),

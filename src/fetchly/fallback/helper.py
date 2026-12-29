@@ -22,6 +22,7 @@ from fetchly.config import Settings
 from fetchly.extractors import Workspace
 from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.models import MediaItem, MediaResult
+from fetchly.fallback.config import fallback_settings
 from fetchly.fallback.errors import (
     HelperError,
     HelperLoggedOutError,
@@ -33,29 +34,6 @@ from fetchly.queue.models import Job
 
 log = structlog.stdlib.get_logger(__name__)
 
-_POLL_SECONDS = 2
-# Albums and multi-part answers arrive as several messages
-# wait until no more come
-_SETTLE_SECONDS = 5
-# After an unanswered link the lock is kept this long, so that a late answer
-# is not mistaken for the answer to the next link
-_LATE_ANSWER_SECONDS = 60
-# How many answer timeouts a job waits for its turn
-_QUEUE_TIMEOUTS = 3
-_HISTORY_LIMIT = 50
-# How the helpers start a refusal
-# Any other text ("please wait", ads) is ignored
-_REFUSAL_PREFIXES = (
-    "помилка",
-    "не вдалося",
-    "ошибка",
-    "не удалось",
-    "error",
-    "⛔",
-    "❌",
-    "🚫",
-)
-_REFUSAL_MAX_LENGTH = 1000
 # Formatting the Bot API is sure to accept back
 # the rest is sent as plain text
 _CAPTION_ENTITIES = (
@@ -63,7 +41,6 @@ _CAPTION_ENTITIES = (
     types.MessageEntityItalic,
     types.MessageEntityTextUrl,
 )
-_HIDE_BUTTONS = ("приховати", "скрыть", "hide")
 
 
 class HelperBot:
@@ -136,8 +113,10 @@ class HelperBot:
         """
         lock = self._redis.lock(
             f"fetchly:helper-lock:{self.username}",
-            timeout=self._answer_timeout + _LATE_ANSWER_SECONDS,
-            blocking_timeout=self._answer_timeout * _QUEUE_TIMEOUTS,
+            timeout=self._answer_timeout
+            + fallback_settings.late_answer_seconds,
+            blocking_timeout=self._answer_timeout
+            * fallback_settings.queue_timeouts,
         )
 
         if not await lock.acquire():
@@ -173,11 +152,13 @@ class HelperBot:
         changed_at = time.monotonic()
 
         while True:
-            await asyncio.sleep(_POLL_SECONDS)
+            await asyncio.sleep(fallback_settings.poll_seconds)
             # Polling, not updates
             # it also sees "please wait" messages edited into media
             history = await client.get_messages(
-                self.username, min_id=question.id, limit=_HISTORY_LIMIT
+                self.username,
+                min_id=question.id,
+                limit=fallback_settings.history_limit,
             )
             media = sorted(
                 (
@@ -194,7 +175,11 @@ class HelperBot:
 
             if ids != seen:
                 seen, changed_at = ids, time.monotonic()
-            elif ids and time.monotonic() - changed_at >= _SETTLE_SECONDS:
+            elif (
+                ids
+                and time.monotonic() - changed_at
+                >= fallback_settings.settle_seconds
+            ):
                 return media
 
     def _is_answer(self, message: Any, question_id: int) -> bool:
@@ -408,7 +393,7 @@ def _has_ad_buttons(message: Any) -> bool:
     buttons = [button for row in message.buttons or [] for button in row]
 
     return any(
-        button.url or button.text.lower() in _HIDE_BUTTONS
+        button.url or button.text.lower() in fallback_settings.hide_buttons
         for button in buttons
     )
 
@@ -421,7 +406,7 @@ def _refusal(history: list[Any], question_id: int) -> Optional[str]:
         if (
             not message.out
             and message.reply_to_msg_id == question_id
-            and text.lower().startswith(_REFUSAL_PREFIXES)
+            and text.lower().startswith(fallback_settings.refusal_prefixes)
         ):
             return str(text)
 

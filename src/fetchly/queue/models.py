@@ -1,5 +1,7 @@
 # Standard library imports
-from typing import Any
+import time
+import uuid
+from typing import Any, Optional
 
 # Third-party imports
 from pydantic import BaseModel, Field
@@ -18,6 +20,20 @@ class Job(BaseModel, frozen=True):
     )
     platform: Platform = Field(description="Platform the link belongs to")
     url: str = Field(description="Link to download, in canonical form")
+    id: str = Field(
+        default_factory=lambda: uuid.uuid4().hex,
+        description=(
+            "Names the link through the queue, the logs and the DB; the same"
+            " on every try"
+        ),
+    )
+    queued_at: Optional[float] = Field(
+        default_factory=time.time,
+        description=(
+            "Unix time the gateway queued the link; None = queued before"
+            " jobs carried it"
+        ),
+    )
     attempt: int = Field(
         default=1,
         description=(
@@ -25,9 +41,6 @@ class Job(BaseModel, frozen=True):
             " queued again"
         ),
     )
-
-    def next_attempt(self) -> "Job":
-        return self.model_copy(update={"attempt": self.attempt + 1})
 
     # Any is the key type redis-py's xadd expects
     def to_fields(self) -> dict[Any, Any]:
@@ -38,11 +51,25 @@ class Job(BaseModel, frozen=True):
             "platform": self.platform.value,
             "url": self.url,
             "attempt": str(self.attempt),
+            "id": self.id,
+            # Absent, not empty, when unknown
+            **(
+                {"queued_at": str(self.queued_at)}
+                if self.queued_at is not None
+                else {}
+            ),
         }
 
     @classmethod
     def from_fields(cls, fields: dict[str, str]) -> "Job":
+        # Entries queued by a version without ids get one here
+        # and keep it from then on, a retry writes it back
+        known = {"id": fields["id"]} if "id" in fields else {}
+        queued_at = fields.get("queued_at")
+
         return cls(
+            **known,
+            queued_at=float(queued_at) if queued_at else None,
             chat_id=int(fields["chat_id"]),
             chat_type=fields["chat_type"],
             message_id=int(fields["message_id"]),

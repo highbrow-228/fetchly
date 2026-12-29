@@ -6,6 +6,7 @@ from typing import Any
 
 # Local imports
 from fetchly.extractors.caption import build_caption
+from fetchly.extractors.config import extractors_settings
 from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.errors import (
     MediaTooLargeError,
@@ -18,23 +19,11 @@ from fetchly.extractors.models import (
     MediaResult,
     ProcessOutput,
 )
-from fetchly.extractors.options import VIDEO_EXTENSIONS, failure
+from fetchly.extractors.options import failure
 from fetchly.extractors.process import run_process
 from fetchly.extractors.workspace import Workspace
 from fetchly.links import detect_platform
 from fetchly.links.enums import Platform
-
-# Only these extractors are loaded, without "generic"
-# A post cannot hand the tool off to another site
-_EXTRACTORS = (
-    r"tiktok.*,vm\.tiktok,instagram.*,youtube.*,twitter.*,reddit,facebook.*"
-)
-_META_FILE = "meta.jsonl"
-_META_TEMPLATE = (
-    "after_move:%(.{id,playlist_id,duration,width,height,vcodec,filepath,"
-    "uploader,uploader_id,uploader_url,channel,channel_url,"
-    "upload_date,view_count,location,track,artist})j"
-)
 
 
 class YtDlpExtractor:
@@ -59,7 +48,7 @@ class YtDlpExtractor:
         try:
             command = await self._command(url, platform, workdir)
             output = await run_process(command, self._options.timeout_seconds)
-            entries = _read_meta(workdir / _META_FILE)
+            entries = _read_meta(workdir / extractors_settings.ytdlp_meta_file)
             self._check(output, entries)
 
             return self._result(platform, entries, workdir)
@@ -75,7 +64,7 @@ class YtDlpExtractor:
         command = [
             sys.executable, "-m", "yt_dlp",
             "--ignore-config", "--no-warnings", "--no-progress",
-            "--use-extractors", _EXTRACTORS,
+            "--use-extractors", extractors_settings.ytdlp_extractors,
             "--no-playlist", "--playlist-items", f"1:{options.max_items}",
             "--paths", str(workdir), "--output", "%(autonumber)s.%(ext)s",
             "--format-sort",
@@ -84,7 +73,8 @@ class YtDlpExtractor:
             "--max-filesize", str(options.max_bytes),
             "--match-filter",
             f"duration<=?{options.max_duration_seconds} & !is_live",
-            "--print-to-file", _META_TEMPLATE, str(workdir / _META_FILE),
+            "--print-to-file", extractors_settings.ytdlp_meta_template,
+            str(workdir / extractors_settings.ytdlp_meta_file),
         ]  # fmt: skip
 
         if proxy := options.proxies.get(platform):
@@ -126,7 +116,8 @@ class YtDlpExtractor:
             for entry in entries
             # Sound alone is remuxed into an .mp4 too
             # the extension does not tell
-            if Path(entry["filepath"]).suffix.lower() in VIDEO_EXTENSIONS
+            if Path(entry["filepath"]).suffix.lower()
+            in extractors_settings.video_extensions
             and entry.get("vcodec") != "none"
         ]
 

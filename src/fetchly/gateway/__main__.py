@@ -26,7 +26,12 @@ from fetchly.telemetry.server import add_telemetry_routes, start_site
 
 async def run(settings: Settings) -> None:
     redis = create_redis(settings)
-    engine = create_async_engine(settings.postgres_url, pool_pre_ping=True)
+    engine = create_async_engine(
+        settings.postgres_url,
+        pool_pre_ping=True,
+        # A failed statement would print its values, links among them
+        hide_parameters=True,
+    )
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     bot = create_bot(settings)
     metrics = Metrics()
@@ -56,7 +61,12 @@ async def run(settings: Settings) -> None:
 
     dispatcher = build_dispatcher(
         intake,
-        StatsCommand(DownloadRepository(sessions), queue),
+        StatsCommand(
+            DownloadRepository(
+                sessions, partition_lock_id=settings.partition_lock_id
+            ),
+            queue,
+        ),
         MembershipTracker(ChatRepository(sessions)),
         settings.owner_id,
     )
@@ -76,7 +86,12 @@ async def run(settings: Settings) -> None:
 
     await queue.ensure_group()
     webhook_site = await start_site(
-        build_webhook_app(dispatcher, bot, settings.webhook_secret),
+        build_webhook_app(
+            dispatcher,
+            bot,
+            secret=settings.webhook_secret,
+            path=settings.webhook_path,
+        ),
         settings.gateway_port,
     )
     telemetry_site = await start_site(telemetry, settings.gateway_metrics_port)

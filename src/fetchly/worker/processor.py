@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import time
+from collections.abc import Mapping
 from typing import Optional
 
 # Third-party imports
@@ -29,18 +30,19 @@ from fetchly.fallback.errors import (
     HelperLoggedOutError,
     HelperRefusedError,
 )
+from fetchly.materials.base import MaterialParser
+from fetchly.materials.classify import classify
+from fetchly.materials.enums import MaterialKind
 from fetchly.queue.models import Job
 from fetchly.ratelimit import PlatformPauser
 from fetchly.telemetry import Metrics
+from fetchly.worker.config import worker_settings
 from fetchly.worker.errors import LockTimeoutError
 from fetchly.worker.models import Outcome, Outgoing
 from fetchly.worker.sender import MediaSender
 
 log = structlog.stdlib.get_logger(__name__)
 
-# Telegram's words for a file_id it no longer accepts
-# Other 400s are about the chat
-_STALE_FILE_ID_MARKERS = ("file identifier", "file reference", "file_id")
 # The owner's own limits
 # another bot must not be a way around them
 _LIMIT_ERRORS = (MediaTooLargeError, MediaTooLongError)
@@ -55,6 +57,7 @@ class JobProcessor:
         pauser: PlatformPauser,
         registry: ExtractorRegistry,
         helper: Optional[HelperChain],
+        parsers: Mapping[MaterialKind, MaterialParser],
         workspace: Workspace,
         sender: MediaSender,
         metrics: Metrics,
@@ -67,6 +70,7 @@ class JobProcessor:
         self._pauser = pauser
         self._registry = registry
         self._helper = helper
+        self._parsers = parsers
         self._workspace = workspace
         self._sender = sender
         self._metrics = metrics
@@ -114,26 +118,44 @@ class JobProcessor:
         except TelegramBadRequest as error:
             if not any(
                 marker in error.message.lower()
-                for marker in _STALE_FILE_ID_MARKERS
+                for marker in worker_settings.stale_file_id_markers
             ):
                 raise
 
             # Download it again instead
+            log.info("cache_stale", platform=job.platform.value)
             await self._cache.forget(job.url)
 
             return False
+
+        log.info(
+            "cache_hit",
+            platform=job.platform.value,
+            items=[item.kind for item in cached.items],
+        )
 
         return True
 
     async def _download_and_send(self, job: Job) -> Outcome:
         started = time.monotonic()
         media, own_failure = await self._download_or_ask(job)
-        elapsed = time.monotonic() - started
-        self._metrics.download_seconds.labels(
-            job.platform.value, media.extractor
-        ).observe(elapsed)
 
         try:
+            material = classify(job.url, media)
+            media = await self._parsers[material].parse(media)
+
+            # Building a video of the photos counts as download time
+            elapsed = time.monotonic() - started
+            self._metrics.download_seconds.labels(
+                job.platform.value, media.extractor
+            ).observe(elapsed)
+            log.info(
+                "material_parsed",
+                platform=job.platform.value,
+                material=material,
+                items=[item.kind for item in media.items],
+            )
+
             size = media.size_bytes
 
             # The tools' own size limit does not see HLS and DASH streams
@@ -151,6 +173,12 @@ class JobProcessor:
         finally:
             await self._workspace.discard(media.workdir)
 
+        log.info(
+            "media_sent",
+            platform=job.platform.value,
+            items=[item.kind for item in sent],
+            bytes=size,
+        )
         await self._remember(job, media, sent)
 
         return Outcome(
