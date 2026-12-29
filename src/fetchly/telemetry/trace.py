@@ -10,8 +10,8 @@ from typing import Any, Optional
 from structlog.types import EventDict, WrappedLogger
 
 # Local imports
+from fetchly.domain.models import LogEvent
 from fetchly.telemetry.config import telemetry_settings
-from fetchly.telemetry.models import LogEvent
 
 # Kept beside the fields of an event, not among them
 _OWN_COLUMNS = ("event", "level", "timestamp", "logger", "job_id", "attempt")

@@ -1,122 +1,109 @@
 # Standard library imports
-import hashlib
 import json
 import sys
 from pathlib import Path
 from typing import Any, Optional
 
 # Local imports
+from fetchly.domain.digest import url_digest
+from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.caption import build_caption, from_gallery_dl
 from fetchly.extractors.config import extractors_settings
-from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.errors import (
     ExtractionError,
     ExtractionFailedError,
     LoginRequiredError,
     MediaTooLargeError,
     MediaTooLongError,
-    NoMediaError,
 )
 from fetchly.extractors.models import (
-    ExtractorOptions,
     MediaItem,
     MediaResult,
     ProcessOutput,
 )
 from fetchly.extractors.options import failure
 from fetchly.extractors.probe import probe_video
-from fetchly.extractors.process import run_process
-from fetchly.extractors.workspace import Workspace
+from fetchly.extractors.tool import ToolExtractor
 from fetchly.links import detect_platform
-from fetchly.links.enums import Platform
+from fetchly.platforms.registry import PROFILES
+
+# Bit of the gallery-dl exit status that means an authentication or
+# authorization error
+_EXIT_AUTH = 16
 
 
-class GalleryDlExtractor:
+class GalleryDlExtractor(ToolExtractor):
     name = "gallery-dl"
 
-    def __init__(
-        self, options: ExtractorOptions, workspace: Workspace
-    ) -> None:
-        self._options = options
-        self._workspace = workspace
-
     def supports(self, url: str) -> bool:
-        return detect_platform(url) not in (None, Platform.YOUTUBE)
-
-    async def extract(self, url: str) -> MediaResult:
         platform = detect_platform(url)
-        if platform is None:
-            raise NoMediaError(self.name)
 
-        workdir = await self._workspace.create()
+        return (
+            platform is not None
+            and PROFILES[platform].gallery_dl_module is not None
+        )
 
-        try:
-            command = await self._command(url, platform, workdir)
-            output = await run_process(command, self._options.timeout_seconds)
-            paths = _downloaded(output)
-            items = [
-                item for path in paths if (item := await self._item(path))
-            ]
-            if not items:
-                raise self._failure(output)
+    async def _read(
+        self,
+        url: str,
+        platform: Platform,
+        workdir: Path,
+        output: ProcessOutput,
+    ) -> MediaResult:
+        paths = _downloaded(output)
+        items = [item for path in paths if (item := await self._item(path))]
+        if not items:
+            raise self._failure(output)
 
-            items = items[: self._options.max_items]
+        items = items[: self._options.max_items]
 
-            metadata = _metadata(paths[0])
-            caption = build_caption(
-                platform, from_gallery_dl(platform, metadata)
-            )
-            # gallery-dl has no uniform media id
-            # the link itself identifies the post
-            media_id = hashlib.sha256(url.encode()).hexdigest()[:32]
+        metadata = _metadata(paths[0])
+        caption = build_caption(platform, from_gallery_dl(platform, metadata))
+        # gallery-dl has no uniform media id
+        # the link itself identifies the post
+        media_id = url_digest(url)[:32]
 
-            return MediaResult(
-                platform=platform,
-                media_id=media_id,
-                extractor=self.name,
-                items=items,
-                workdir=workdir,
-                caption=caption,
-                sound=next(
-                    (
-                        path
-                        for path in paths
-                        if path.suffix.lower()
-                        in extractors_settings.audio_extensions
-                    ),
-                    None,
+        return MediaResult(
+            platform=platform,
+            media_id=media_id,
+            extractor=self.name,
+            items=items,
+            workdir=workdir,
+            caption=caption,
+            sound=next(
+                (
+                    path
+                    for path in paths
+                    if path.suffix.lower()
+                    in extractors_settings.audio_extensions
                 ),
-                # TikTok puts a `story` block only into the post of a story
-                is_story="story" in metadata,
-            )
-        except BaseException:
-            await self._workspace.discard(workdir)
-            raise
+                None,
+            ),
+            # TikTok puts a `story` block only into the post of a story
+            is_story="story" in metadata,
+        )
 
-    async def _command(
-        self, url: str, platform: Platform, workdir: Path
-    ) -> list[str]:
+    def _arguments(self, workdir: Path) -> list[str]:
         options = self._options
+        # Only these are loaded, so a post cannot hand the tool off to
+        # another site
+        modules = ",".join(
+            profile.gallery_dl_module
+            for profile in PROFILES.values()
+            if profile.gallery_dl_module
+        )
 
-        command = [
+        return [
             sys.executable, "-m", "gallery_dl",
             "--config-ignore",
             "--option",
-            f"extractor.modules={extractors_settings.gallery_dl_modules}",
+            f"extractor.modules={modules}",
             "--directory", str(workdir),
             # One more than the limit, for the sound of a slideshow
             "--range", f"1-{options.max_items + 1}",
             "--filesize-max", str(options.max_bytes),
             "--write-metadata",
         ]  # fmt: skip
-
-        if proxy := options.proxies.get(platform):
-            command += ["--proxy", proxy]
-
-        if cookies := await self._workspace.cookies(platform, workdir):
-            command += ["--cookies", str(cookies)]
-
-        return [*command, "--", url]
 
     async def _item(self, path: Path) -> Optional[MediaItem]:
         suffix = path.suffix.lower()
@@ -150,7 +137,7 @@ class GalleryDlExtractor:
         error = failure(self.name, output.returncode, output.text)
         if (
             type(error) is ExtractionFailedError
-            and output.returncode & extractors_settings.gallery_dl_exit_auth
+            and output.returncode & _EXIT_AUTH
         ):
             return LoginRequiredError(
                 self.name, error.returncode, error.detail

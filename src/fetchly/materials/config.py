@@ -9,11 +9,6 @@ class MaterialsSettings(BaseSettings):
     # Reading the file here would happen on import, in every test
     model_config = SettingsConfigDict(env_prefix="MATERIALS_")
 
-    instagram_story_path: str = Field(
-        default="/stories/",
-        min_length=1,
-        description="Start of the path of an Instagram story link",
-    )
     slideshow_timeout_seconds: int = Field(
         default=120,
         gt=0,

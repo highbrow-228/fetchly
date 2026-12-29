@@ -8,7 +8,7 @@ from typing import Any, Optional
 import pytest
 
 # Local imports
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind
 from fetchly.extractors.gallerydl import GalleryDlExtractor
 from fetchly.extractors.models import (
     ExtractorOptions,
@@ -48,7 +48,7 @@ class FakeTools:
         self.commands: list[list[str]] = []
 
     async def run_process(
-        self, command: list[str], timeout_seconds: float
+        self, command: list[str], timeout_seconds: float, tool: str = ""
     ) -> ProcessOutput:
         self.commands.append(command)
 
@@ -81,7 +81,7 @@ class FakeTools:
 def _extract(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tools: FakeTools
 ) -> MediaResult:
-    for module in ("gallerydl", "slideshow", "probe"):
+    for module in ("tool", "slideshow", "probe"):
         monkeypatch.setattr(
             f"fetchly.extractors.{module}.run_process", tools.run_process
         )

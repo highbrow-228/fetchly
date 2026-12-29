@@ -17,14 +17,15 @@ from telethon.errors import (
 from telethon.sessions import StringSession
 
 # Local imports
+from fetchly.domain.enums import Platform
 from fetchly.extractors.models import MediaResult
 from fetchly.extractors.workspace import Workspace
+from fetchly.fallback.bot import HelperBot
+from fetchly.fallback.chain import HelperChain
 from fetchly.fallback.endpoints import add_helper_routes
 from fetchly.fallback.errors import HelperLoggedOutError, HelperLoginError
-from fetchly.fallback.helper import HelperBot, HelperChain
 from fetchly.fallback.login_service import HelperLoginService
 from fetchly.fallback.session_store import HelperSessionStore
-from fetchly.links.enums import Platform
 from fetchly.queue.models import Job
 
 
@@ -198,9 +199,7 @@ def _login_service(
     telegram: FakeTelegram,
     store: HelperSessionStore,
 ) -> HelperLoginService:
-    monkeypatch.setattr(
-        "fetchly.fallback.login_service.TelegramClient", telegram
-    )
+    monkeypatch.setattr("fetchly.fallback.client.TelegramClient", telegram)
 
     return HelperLoginService(store, api_id=1, api_hash="hash")
 
@@ -441,7 +440,7 @@ def test_login_answers_400_when_telegram_is_unreachable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(
-        "fetchly.fallback.login_service.TelegramClient",
+        "fetchly.fallback.client.TelegramClient",
         FakeTelegram(connect_error=ConnectionError("no route")),
     )
 
@@ -609,7 +608,7 @@ def test_new_login_lets_the_running_fetches_finish_on_the_old_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     telegram, bot = FakeTelegram(), HeldBot()
-    monkeypatch.setattr("fetchly.fallback.helper.TelegramClient", telegram)
+    monkeypatch.setattr("fetchly.fallback.client.TelegramClient", telegram)
     store = HelperSessionStore(FakeRedis(), _session(b"a"))
     chain = HelperChain(store, [bot], api_id=1, api_hash="hash")
 
@@ -649,7 +648,7 @@ def test_new_login_disconnects_an_idle_client_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     telegram, bot = FakeTelegram(), HeldBot()
-    monkeypatch.setattr("fetchly.fallback.helper.TelegramClient", telegram)
+    monkeypatch.setattr("fetchly.fallback.client.TelegramClient", telegram)
     store = HelperSessionStore(FakeRedis(), _session(b"a"))
     chain = HelperChain(store, [bot], api_id=1, api_hash="hash")
 

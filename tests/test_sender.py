@@ -9,8 +9,7 @@ import pytest
 from aiogram.types import Chat, Message, PhotoSize
 
 # Local imports
-from fetchly.extractors.enums import MediaKind
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import MediaKind, Platform
 from fetchly.queue.models import Job
 from fetchly.worker.config import WorkerSettings
 from fetchly.worker.models import Outgoing

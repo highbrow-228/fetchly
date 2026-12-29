@@ -1,5 +1,5 @@
 # Local imports
-from fetchly.extractors.enums import Result
+from fetchly.domain.enums import Result
 
 _BLOCKED_TEXT = (
     "Не вийшло: платформа тимчасово блокує завантаження. Спробуйте пізніше."

@@ -4,9 +4,6 @@ import hmac
 # Third-party imports
 from aiohttp import web
 
-# Local imports
-from fetchly.telemetry.config import telemetry_settings
-
 
 def has_admin_token(request: web.Request, admin_token: str) -> bool:
     """True if the request carries `Authorization: Bearer <admin_token>`.
@@ -14,15 +11,11 @@ def has_admin_token(request: web.Request, admin_token: str) -> bool:
     An empty admin_token refuses every caller.
     """
     given = request.headers.get("Authorization", "")
-    if not admin_token or not given.startswith(
-        telemetry_settings.bearer_prefix
-    ):
+    if not admin_token or not given.startswith("Bearer "):
         return False
 
     # aiohttp keeps bytes that are not UTF-8 as surrogates
-    token = given.removeprefix(telemetry_settings.bearer_prefix).encode(
-        errors="surrogateescape"
-    )
+    token = given.removeprefix("Bearer ").encode(errors="surrogateescape")
 
     return hmac.compare_digest(token, admin_token.encode())
 

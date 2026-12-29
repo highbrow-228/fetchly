@@ -13,7 +13,7 @@ import pytest
 import structlog
 
 # Local imports
-from fetchly.extractors.enums import Result
+from fetchly.domain.enums import Result
 from fetchly.telemetry import setup_logging
 from fetchly.telemetry.config import telemetry_settings
 from fetchly.telemetry.trace import job_trace

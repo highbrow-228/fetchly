@@ -1,118 +1,93 @@
 # Standard library imports
 import asyncio
-import signal
-import socket
-
-# Third-party imports
-from aiohttp import web
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+import contextlib
 
 # Local imports
-from fetchly.botapi import create_bot
 from fetchly.config import Settings
 from fetchly.db import ChatRepository, DownloadRepository
 from fetchly.gateway.access import ChatAccess
 from fetchly.gateway.app import build_dispatcher, build_webhook_app
 from fetchly.gateway.bootstrap import leave_cloud_api, register_webhook
 from fetchly.gateway.commands import StatsCommand
+from fetchly.gateway.errors import WebhookNotRegisteredError
 from fetchly.gateway.intake import LinkIntake
 from fetchly.gateway.membership import MembershipTracker
-from fetchly.queue import JobQueue, MessageTracker
+from fetchly.queue import MessageTracker
 from fetchly.ratelimit import IntakeLimiter
-from fetchly.redis_client import create_redis
-from fetchly.telemetry import Metrics, setup_logging
-from fetchly.telemetry.server import add_telemetry_routes, start_site
+from fetchly.resources import open_resources
+from fetchly.telemetry import setup_logging
+from fetchly.telemetry.server import start_site
 
 
 async def run(settings: Settings) -> None:
-    redis = create_redis(settings)
-    engine = create_async_engine(
-        settings.postgres_url,
-        pool_pre_ping=True,
-        # A failed statement would print its values, links among them
-        hide_parameters=True,
-    )
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    bot = create_bot(settings)
-    metrics = Metrics()
+    async with contextlib.AsyncExitStack() as stack:
+        shared = await stack.enter_async_context(open_resources(settings))
+        redis, bot, queue = shared.redis, shared.bot, shared.queue
 
-    queue = JobQueue(
-        redis,
-        consumer=socket.gethostname(),
-        claim_idle_ms=settings.job_claim_idle_seconds * 1000,
-        block_ms=settings.queue_block_seconds * 1000,
-    )
-
-    intake = LinkIntake(
-        ChatAccess(
-            bot,
-            redis,
-            allowed_chats=settings.allowed_chats,
-            trusted_users=settings.trusted_users,
-        ),
-        queue,
-        MessageTracker(redis, settings.job_state_ttl_seconds),
-        IntakeLimiter(
-            redis, settings.user_rate_per_minute, settings.chat_rate_per_minute
-        ),
-        metrics,
-        max_links=settings.max_links_per_message,
-    )
-
-    dispatcher = build_dispatcher(
-        intake,
-        StatsCommand(
-            DownloadRepository(
-                sessions, partition_lock_id=settings.partition_lock_id
+        intake = LinkIntake(
+            ChatAccess(
+                bot,
+                redis,
+                allowed_chats=settings.allowed_chats,
+                trusted_users=settings.trusted_users,
             ),
             queue,
-        ),
-        MembershipTracker(ChatRepository(sessions)),
-        settings.owner_id,
-    )
+            MessageTracker(redis, settings.job_state_ttl_seconds),
+            IntakeLimiter(
+                redis,
+                settings.user_rate_per_minute,
+                settings.chat_rate_per_minute,
+            ),
+            shared.metrics,
+            max_links=settings.max_links_per_message,
+        )
 
-    async def refresh_metrics() -> None:
-        metrics.queue_length.set(await queue.length())
-        metrics.dead_length.set(await queue.dead_length())
+        dispatcher = build_dispatcher(
+            intake,
+            StatsCommand(DownloadRepository(shared.sessions), queue),
+            MembershipTracker(ChatRepository(shared.sessions)),
+            settings.owner_id,
+        )
 
-    telemetry = web.Application()
-    add_telemetry_routes(telemetry, metrics, refresh_metrics)
+        registered = asyncio.Event()
 
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
+        async def webhook() -> None:
+            if not registered.is_set():
+                raise WebhookNotRegisteredError
 
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(signum, stop.set)
+        # Until Telegram knows the address no update comes
+        # a deploy must not call such a gateway ready
+        shared.checks["webhook"] = webhook
 
-    await queue.ensure_group()
-    webhook_site = await start_site(
-        build_webhook_app(
-            dispatcher,
-            bot,
-            secret=settings.webhook_secret,
-            path=settings.webhook_path,
-        ),
-        settings.gateway_port,
-    )
-    telemetry_site = await start_site(telemetry, settings.gateway_metrics_port)
+        telemetry_site = await start_site(
+            shared.telemetry, settings.gateway_metrics_port
+        )
+        stack.push_async_callback(telemetry_site.cleanup)
+        # Opened last, so closed first
+        # the updates in progress still have Redis and the bot
+        webhook_site = await start_site(
+            build_webhook_app(
+                dispatcher,
+                bot,
+                secret=settings.webhook_secret.get_secret_value(),
+                path=settings.webhook_path,
+                shutdown_wait_seconds=settings.gateway_shutdown_wait_seconds,
+            ),
+            settings.gateway_port,
+        )
+        stack.push_async_callback(webhook_site.cleanup)
 
-    try:
-        await leave_cloud_api(settings.bot_token, redis)
+        await leave_cloud_api(settings.bot_token.get_secret_value(), redis)
 
         await register_webhook(
             bot,
             settings.webhook_url,
-            settings.webhook_secret,
+            settings.webhook_secret.get_secret_value(),
             dispatcher.resolve_used_update_types(),
         )
+        registered.set()
 
-        await stop.wait()
-    finally:
-        await webhook_site.cleanup()
-        await telemetry_site.cleanup()
-        await bot.session.close()
-        await redis.aclose()
-        await engine.dispose()
+        await shared.stop.wait()
 
 
 def main() -> None:

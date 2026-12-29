@@ -1,0 +1,83 @@
+name: release
+
+# Runs when the checks of a commit have finished, never on its own
+on:
+  workflow_run:
+    workflows: [checks]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+# One run per commit, a newer commit never cancels an older one that waits
+# a shared group would drop the pending run and leave its tag unpublished
+concurrency:
+  group: release-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Only a push to main of this repository whose checks passed
+    # a pull request never gets here, whatever its branch is called
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # The commit that was checked, main may have moved on since
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      # The images run on amd64 and on arm64 hosts
+      # v4.4.0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+
+      # v4.4.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      # v4.8.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Name the images
+        id: names
+        # GHCR takes lower case only
+        run: |
+          echo "prefix=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${HEAD_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # v7.4.0
+      - name: Publish the application image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          # The path is baked into the image, `make deploy` refuses a host
+          # whose SHARED_DIR differs
+          build-args: SHARED_DIR=/var/lib/fetchly/shared
+          push: true
+          tags: ${{ steps.names.outputs.prefix }}fetchly-app:${{ steps.names.outputs.tag }}
+
+      # v7.4.0
+      - name: Publish the Bot API image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: docker/bot-api
+          platforms: linux/amd64,linux/arm64
+          build-args: SHARED_DIR=/var/lib/fetchly/shared
+          push: true
+          tags: ${{ steps.names.outputs.prefix }}fetchly-bot-api:${{ steps.names.outputs.tag }}

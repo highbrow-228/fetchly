@@ -1,8 +1,7 @@
 # Third-party imports
 from redis.asyncio import Redis
 
-# Local imports
-from fetchly.fallback.config import fallback_settings
+_SESSION_KEY = "fetchly:helper:session"
 
 
 class HelperSessionStore:
@@ -19,10 +18,7 @@ class HelperSessionStore:
 
     async def load(self) -> str:
         """The session, or an empty string when nobody has logged in."""
-        return str(
-            await self._redis.get(fallback_settings.session_key)
-            or self._fallback
-        )
+        return str(await self._redis.get(_SESSION_KEY) or self._fallback)
 
     async def save(self, session: str) -> None:
-        await self._redis.set(fallback_settings.session_key, session)
+        await self._redis.set(_SESSION_KEY, session)

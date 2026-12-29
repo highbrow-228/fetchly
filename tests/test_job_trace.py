@@ -11,22 +11,30 @@ import structlog
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 # Local imports
-from fetchly.cache.models import CachedItem, CachedMedia
+from fakes import (
+    EmptyCache,
+    FakeChats,
+    FakeLoginAlert,
+    FakeRedis,
+    NeverPaused,
+)
+from fetchly.cache.models import CachedItem
 from fetchly.config import Settings
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.errors import ExtractionError, ExtractionFailedError
 from fetchly.extractors.models import MediaItem, MediaResult
 from fetchly.extractors.registry import ExtractorRegistry
 from fetchly.extractors.workspace import Workspace
-from fetchly.links.enums import Platform
 from fetchly.materials.registry import build_parsers
 from fetchly.queue.models import Delivery, Job
 from fetchly.telemetry.metrics import Metrics
 from fetchly.telemetry.trace import collect_trace
 from fetchly.worker.consumer import Consumer
+from fetchly.worker.fetcher import MediaFetcher
 from fetchly.worker.models import Outgoing
 from fetchly.worker.processor import JobProcessor
 from fetchly.worker.reporter import Reporter
+from fetchly.worker.url_lock import UrlLock
 
 _STORY = "https://www.instagram.com/stories/some_user/3141592653589793238"
 
@@ -102,35 +110,6 @@ class FakeEvents:
         self.attempts.append({**attempt, "events": list(events)})
 
 
-class FakeLock:
-    async def acquire(self) -> bool:
-        return True
-
-    async def release(self) -> None:
-        return None
-
-
-class FakeRedis:
-    def lock(self, name: str, timeout: int, blocking_timeout: int) -> FakeLock:
-        return FakeLock()
-
-
-class EmptyCache:
-    async def get(self, url: str) -> Optional[CachedMedia]:
-        return None
-
-    async def put(self, *_: Any) -> None:
-        return None
-
-
-class NeverPaused:
-    async def is_paused(self, platform: Platform) -> bool:
-        return False
-
-    async def succeeded(self, platform: Platform) -> None:
-        return None
-
-
 class FakeSender:
     async def send(
         self, job: Job, items: list[Outgoing], caption: Optional[str] = None
@@ -155,21 +134,8 @@ class FakeTracker:
         return failed
 
 
-class FakeChats:
-    async def ensure(self, chat_id: int, chat_type: str) -> None:
-        return None
-
-
 class FakeDownloads:
     async def record(self, **row: Any) -> None:
-        return None
-
-
-class FakeLoginAlert:
-    async def refused(self, platform: Platform) -> None:
-        return None
-
-    async def succeeded(self, platform: Platform) -> None:
         return None
 
 
@@ -242,18 +208,23 @@ def _consume(
     )
     metrics, events = Metrics(), FakeEvents()
     processor = JobProcessor(
-        redis=FakeRedis(),
         cache=EmptyCache(),
-        pauser=NeverPaused(),
-        registry=ExtractorRegistry({Platform.INSTAGRAM: tools}),
-        helper=None,
+        url_lock=UrlLock(
+            FakeRedis(),
+            ttl_seconds=900,
+            wait_seconds=330,
+        ),
+        fetcher=MediaFetcher(
+            pauser=NeverPaused(),
+            registry=ExtractorRegistry({Platform.INSTAGRAM: tools}),
+            helper=None,
+            metrics=metrics,
+        ),
         parsers=build_parsers(settings),
         workspace=Workspace(tmp_path / "work", tmp_path / "cookies"),
         sender=FakeSender(),
         metrics=metrics,
         max_bytes=50_000_000,
-        lock_ttl_seconds=900,
-        lock_wait_seconds=330,
     )
     reporter = Reporter(
         bot=FakeBot(),

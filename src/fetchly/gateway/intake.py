@@ -4,7 +4,10 @@ import contextlib
 # Third-party imports
 import structlog
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import Message, ReactionTypeEmoji
+from aiogram.types import Message, ReactionTypeEmoji, ReactionTypeUnion
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 # Local imports
 from fetchly.gateway.access import ChatAccess
@@ -17,6 +20,9 @@ from fetchly.ratelimit import IntakeLimiter
 from fetchly.telemetry import Metrics
 
 log = structlog.stdlib.get_logger(__name__)
+
+# The request may have reached Redis before the connection was lost
+_OUTCOME_UNKNOWN = (RedisConnectionError, RedisTimeoutError)
 
 
 class LinkIntake:
@@ -55,12 +61,24 @@ class LinkIntake:
         if not accepted:
             return
 
-        with contextlib.suppress(TelegramAPIError):
-            await message.react(
-                [ReactionTypeEmoji(emoji=gateway_settings.accepted_reaction)]
-            )
-
+        await self._react(
+            message,
+            [ReactionTypeEmoji(emoji=gateway_settings.accepted_reaction)],
+        )
         await self._enqueue(message, accepted)
+
+    async def _react(
+        self, message: Message, reaction: list[ReactionTypeUnion]
+    ) -> None:
+        # The reaction is a courtesy, the link is handled without it
+        try:
+            await message.react(reaction)
+        except TelegramAPIError as error:
+            log.warning(
+                "reaction_failed",
+                chat_id=message.chat.id,
+                error=type(error).__name__,
+            )
 
     async def _within_limits(self, user_id: int, chat_id: int) -> bool:
         scope = await self._limiter.exceeded(user_id, chat_id)
@@ -70,27 +88,63 @@ class LinkIntake:
         return scope is None
 
     async def _enqueue(self, message: Message, links: list[Link]) -> None:
-        await self._tracker.begin(
-            message.chat.id, message.message_id, len(links)
-        )
-
-        for link in links:
-            job = Job(
+        jobs = [
+            Job(
                 chat_id=message.chat.id,
                 chat_type=message.chat.type,
                 message_id=message.message_id,
                 platform=link.platform,
                 url=link.url,
             )
+            for link in links
+        ]
 
-            await self._queue.enqueue(job)
+        counted = False
+
+        try:
+            await self._tracker.begin(
+                message.chat.id, message.message_id, len(jobs)
+            )
+            counted = True
+            await self._queue.enqueue_many(jobs)
+        except RedisError as error:
+            log.error(
+                "enqueue_failed",
+                chat_id=message.chat.id,
+                links=len(jobs),
+                error=type(error).__name__,
+            )
+            # A connection lost while queuing does not say whether Redis
+            # ran the transaction, the jobs may be there and need the count
+            await self._take_back(
+                message,
+                forget=not (counted and isinstance(error, _OUTCOME_UNKNOWN)),
+            )
+
+            return
+
+        for job in jobs:
             log.info(
                 "link_queued",
                 job_id=job.id,
                 chat_id=job.chat_id,
-                platform=link.platform.value,
+                platform=job.platform.value,
             )
-            self._metrics.enqueued.labels(link.platform.value).inc()
+            self._metrics.enqueued.labels(job.platform.value).inc()
+
+    async def _take_back(self, message: Message, *, forget: bool) -> None:
+        """Undo the promise made to the chat.
+
+        With `forget` no job was queued for sure and the count of the
+        message goes too; without it the count is left to expire.
+        """
+        if forget:
+            # Redis has just failed and may fail again
+            # the count then expires on its own
+            with contextlib.suppress(RedisError):
+                await self._tracker.forget(message.chat.id, message.message_id)
+
+        await self._react(message, [])
 
 
 def _from_other_bot(message: Message) -> bool:

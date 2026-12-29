@@ -3,8 +3,18 @@ name: fetchly
 # Compose cannot read the settings, so it repeats their defaults
 # They must match src/fetchly/config.py
 
+# Docker keeps container logs for ever by default and they fill the disk
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+# `make up` builds and runs fetchly-app:latest, as both variables are empty
+# `make deploy` sets them to run an image published by the release workflow
 x-app: &app
-  image: fetchly-app
+  image: ${IMAGE_PREFIX:-}fetchly-app:${IMAGE_TAG:-latest}
+  logging: *logging
   build:
     context: .
     args:
@@ -25,6 +35,7 @@ x-app-depends: &app-depends
 services:
   postgres:
     image: postgres:17-alpine
+    logging: *logging
     user: postgres
     command: ["postgres", "-p", "${POSTGRES_PORT:-54329}"]
     environment:
@@ -44,6 +55,7 @@ services:
 
   redis:
     image: redis:8-alpine
+    logging: *logging
     user: redis
     command:
       - redis-server
@@ -65,7 +77,8 @@ services:
     restart: unless-stopped
 
   bot-api:
-    image: fetchly-bot-api
+    image: ${IMAGE_PREFIX:-}fetchly-bot-api:${IMAGE_TAG:-latest}
+    logging: *logging
     build:
       context: docker/bot-api
       args:
@@ -100,6 +113,9 @@ services:
     <<: *app
     command: ["uv", "run", "--no-sync", "python", "-m", "fetchly.gateway"]
     depends_on: *app-depends
+    # Longer than GATEWAY_SHUTDOWN_WAIT_SECONDS
+    # the updates in progress are finished first, then everything is closed
+    stop_grace_period: ${GATEWAY_STOP_GRACE_SECONDS:-30}s
     ports:
       - "127.0.0.1:${GATEWAY_METRICS_PORT:-19090}:${GATEWAY_METRICS_PORT:-19090}"
     healthcheck:

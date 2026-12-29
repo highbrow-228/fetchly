@@ -1,0 +1,30 @@
+version: 2
+
+# One grouped pull request a week per ecosystem
+# yt-dlp and gallery-dl are also upgraded by the worker on every start
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /docker/bot-api
+    schedule:
+      interval: weekly
+    groups:
+      images:
+        patterns: ["*"]

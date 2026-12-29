@@ -97,50 +97,12 @@ class ExtractorsSettings(BaseSettings):
     )
 
     # yt-dlp
-    ytdlp_extractors: str = Field(
-        default=(
-            r"tiktok.*,vm\.tiktok,instagram.*,youtube.*,twitter.*,reddit,"
-            r"facebook.*"
-        ),
-        description=(
-            'yt-dlp extractors that are loaded, without "generic", so a post'
-            " cannot hand the tool off to another site"
-        ),
-    )
-    ytdlp_meta_file: str = Field(
-        default="meta.jsonl",
-        min_length=1,
-        description="File in the workdir yt-dlp prints the metadata to",
-    )
-    ytdlp_meta_template: str = Field(
-        default=(
-            "after_move:%(.{id,playlist_id,duration,width,height,vcodec,"
-            "filepath,uploader,uploader_id,uploader_url,channel,channel_url,"
-            "upload_date,view_count,location,track,artist})j"
-        ),
-        description="yt-dlp output template of one line of the metadata file",
-    )
     ytdlp_missing_value: str = Field(
         default="None",
         description="What a caption shows for a value the post does not have",
     )
 
     # gallery-dl
-    gallery_dl_exit_auth: int = Field(
-        default=16,
-        ge=1,
-        description=(
-            "Bit of the gallery-dl exit status that means an authentication"
-            " or authorization error"
-        ),
-    )
-    gallery_dl_modules: str = Field(
-        default="tiktok,instagram,twitter,reddit,facebook",
-        description=(
-            "gallery-dl extractor modules that are loaded, so a post cannot"
-            " hand the tool off to another site"
-        ),
-    )
 
     # Slideshow
     slide_seconds: int = Field(
@@ -157,19 +119,6 @@ class ExtractorsSettings(BaseSettings):
         description=(
             "Longest side of the slideshow video in pixels; stills gain"
             " nothing from more"
-        ),
-    )
-    slideshow_file_name: str = Field(
-        default="slideshow.mp4",
-        min_length=1,
-        description="File name of the finished slideshow in the workdir",
-    )
-    slideshow_round_file_name: str = Field(
-        default="round.mp4",
-        min_length=1,
-        description=(
-            "File name of one silent round of the photos, deleted once the"
-            " slideshow is built"
         ),
     )
 

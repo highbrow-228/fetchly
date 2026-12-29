@@ -18,6 +18,10 @@ class MessageTracker:
             pipe.expire(key, self._ttl)
             await pipe.execute()
 
+    async def forget(self, chat_id: int, message_id: int) -> None:
+        """Drop the count of a message whose jobs were never queued."""
+        await self._redis.delete(_key(chat_id, message_id))
+
     async def finish(
         self, chat_id: int, message_id: int, *, failed: bool
     ) -> Optional[bool]:

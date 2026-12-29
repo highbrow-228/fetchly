@@ -9,10 +9,9 @@ import pytest
 
 # Local imports
 from fetchly.config import Settings
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.errors import ExtractionTimeoutError
 from fetchly.extractors.models import MediaItem, MediaResult, ProcessOutput
-from fetchly.links.enums import Platform
 from fetchly.materials.classify import classify
 from fetchly.materials.enums import MaterialKind
 from fetchly.materials.registry import build_parsers

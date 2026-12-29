@@ -12,9 +12,10 @@ from aiogram.methods import SendVideo
 from structlog.testing import capture_logs
 
 # Local imports
+from fakes import FakeRedis, NeverPaused
 from fetchly.cache.models import CachedItem, CachedMedia
 from fetchly.config import Settings
-from fetchly.extractors.enums import MediaKind, Result
+from fetchly.domain.enums import MediaKind, Platform, Result
 from fetchly.extractors.errors import (
     ExtractionError,
     MediaTooLargeError,
@@ -23,27 +24,15 @@ from fetchly.extractors.errors import (
 from fetchly.extractors.models import MediaItem, MediaResult, ProcessOutput
 from fetchly.extractors.workspace import Workspace
 from fetchly.fallback.errors import HelperError, HelperLoggedOutError
-from fetchly.links.enums import Platform
 from fetchly.materials.registry import build_parsers
 from fetchly.queue.models import Job
 from fetchly.telemetry.metrics import Metrics
+from fetchly.worker.fetcher import MediaFetcher
 from fetchly.worker.models import Outcome, Outgoing
 from fetchly.worker.processor import JobProcessor
+from fetchly.worker.url_lock import UrlLock
 
 type RunProcess = Callable[[list[str], float], Awaitable[ProcessOutput]]
-
-
-class FakeLock:
-    async def acquire(self) -> bool:
-        return True
-
-    async def release(self) -> None:
-        return None
-
-
-class FakeRedis:
-    def lock(self, name: str, timeout: int, blocking_timeout: int) -> FakeLock:
-        return FakeLock()
 
 
 class EmptyCache:
@@ -75,14 +64,6 @@ class FilledCache(EmptyCache):
 
     async def forget(self, url: str) -> None:
         self._media = None
-
-
-class NeverPaused:
-    async def is_paused(self, platform: Platform) -> bool:
-        return False
-
-    async def succeeded(self, platform: Platform) -> None:
-        return None
 
 
 class FailingRegistry:
@@ -260,18 +241,23 @@ def _process(
         download_timeout_seconds=300,
     )
     processor = JobProcessor(
-        redis=FakeRedis(),
         cache=cache or EmptyCache(),
-        pauser=NeverPaused(),
-        registry=registry,
-        helper=helper,
+        url_lock=UrlLock(
+            FakeRedis(),
+            ttl_seconds=900,
+            wait_seconds=330,
+        ),
+        fetcher=MediaFetcher(
+            pauser=NeverPaused(),
+            registry=registry,
+            helper=helper,
+            metrics=Metrics(),
+        ),
         parsers=build_parsers(settings),
         workspace=Workspace(tmp_path / "work", tmp_path / "cookies"),
         sender=sender,
         metrics=Metrics(),
         max_bytes=max_bytes,
-        lock_ttl_seconds=900,
-        lock_wait_seconds=330,
     )
 
     return asyncio.run(processor.process(job))

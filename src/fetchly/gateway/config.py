@@ -26,25 +26,15 @@ class GatewaySettings(BaseSettings):
     )
     absent_statuses: tuple[ChatMemberStatus, ...] = Field(
         default=(ChatMemberStatus.LEFT, ChatMemberStatus.KICKED),
-        description="Member statuses that mean the user is not in the chat",
-    )
-    gone_statuses: frozenset[str] = Field(
-        default=frozenset({"left", "kicked"}),
-        description="Member statuses that mean the bot is out of the chat",
+        description=(
+            "Member statuses that mean a user, or the bot itself, is not in"
+            " the chat"
+        ),
     )
 
     # Commands
     stats_window_hours: int = Field(
         default=24, gt=0, description="Hours the /stats command reports on"
-    )
-
-    # Bootstrap
-    logout_marker: str = Field(
-        default="fetchly:cloud-logout-done",
-        min_length=1,
-        description=(
-            "Redis key that says the bot has logged out of the cloud Bot API"
-        ),
     )
 
 

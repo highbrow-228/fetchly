@@ -35,7 +35,10 @@ def test_settings_load_with_only_the_secrets_given(
 ) -> None:
     settings = _settings(monkeypatch)
 
-    assert (settings.owner_id, settings.redis_password) == (
+    assert (
+        settings.owner_id,
+        settings.redis_password.get_secret_value(),
+    ) == (
         1001,
         "redis-secret",
     )

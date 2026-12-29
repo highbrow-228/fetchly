@@ -3,8 +3,8 @@ from pathlib import Path
 from typing import Optional
 
 # Local imports
+from fetchly.domain.enums import MediaKind
 from fetchly.extractors.config import extractors_settings
-from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.models import MediaItem
 from fetchly.extractors.probe import probe_video
 from fetchly.extractors.process import run_process
@@ -32,8 +32,9 @@ async def build_slideshow(
     width, height = _frame_size(first.width, first.height)
     round_seconds = len(photos) * extractors_settings.slide_seconds
     seconds = min(max(sound.duration or 0, round_seconds), max_seconds)
-    target = audio.with_name(extractors_settings.slideshow_file_name)
-    one_round = audio.with_name(extractors_settings.slideshow_round_file_name)
+    target = audio.with_name("slideshow.mp4")
+    # One silent round of the photos, deleted once the slideshow is built
+    one_round = audio.with_name("round.mp4")
 
     # Two steps, so the round is encoded once however long the sound is
     # First one round of the photos without sound

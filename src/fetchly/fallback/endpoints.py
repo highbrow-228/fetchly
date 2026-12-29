@@ -3,8 +3,8 @@ from aiohttp import web
 from pydantic import ValidationError
 
 # Local imports
+from fetchly.fallback.chain import HelperChain
 from fetchly.fallback.errors import HelperLoginError
-from fetchly.fallback.helper import HelperChain
 from fetchly.fallback.login_service import HelperLoginService
 from fetchly.fallback.models import (
     HelperState,

@@ -2,7 +2,7 @@
 from typing import ClassVar, Optional
 
 # Local imports
-from fetchly.extractors.enums import Result
+from fetchly.domain.enums import Result
 
 
 class ExtractionError(Exception):

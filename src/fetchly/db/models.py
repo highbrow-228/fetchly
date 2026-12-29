@@ -1,9 +1,12 @@
 # Standard library imports
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
 # Third-party imports
 from pydantic import BaseModel, Field
+
+# Local imports
+from fetchly.telemetry.config import telemetry_settings
 
 
 class PlatformStats(BaseModel, frozen=True):
@@ -38,4 +41,30 @@ class JobEventRecord(BaseModel, frozen=True):
     )
     fields: dict[str, Any] = Field(
         description="The rest of the log line, as JSON values"
+    )
+
+
+class JobEventFilter(BaseModel, frozen=True):
+    job_id: Optional[str] = Field(
+        default=None, description="Only the events of this job"
+    )
+    url: Optional[str] = Field(
+        default=None,
+        description="Only the jobs whose link contains this text",
+    )
+    platform: Optional[str] = Field(
+        default=None, description="Only this platform, e.g. instagram"
+    )
+    event: Optional[str] = Field(
+        default=None,
+        description="Only the events with this name, e.g. extractor_failed",
+    )
+    level: Optional[str] = Field(
+        default=None, description="Only this log level, e.g. warning"
+    )
+    limit: int = Field(
+        default=telemetry_settings.events_page_size,
+        ge=1,
+        le=telemetry_settings.events_max_page_size,
+        description="How many of the newest matching events to return",
     )

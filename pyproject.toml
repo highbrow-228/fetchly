@@ -43,10 +43,11 @@ target-version = ["py312"]
 profile = "black"
 line_length = 79
 src_paths = ["src"]
+# The fakes shared by the tests, imported as a top-level module
+known_first_party = ["fakes"]
 import_heading_stdlib = "Standard library imports"
 import_heading_thirdparty = "Third-party imports"
 import_heading_firstparty = "Local imports"
-lines_after_imports = 2
 
 [tool.ruff]
 line-length = 79
@@ -62,6 +63,10 @@ ignore = ["PLR2004", "PLR0913", "RUF001", "UP007", "UP045"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Integration tests need a throwaway Redis and Postgres
+# a plain `pytest` leaves them out, `pytest -m integration` runs them alone
+addopts = "-m 'not integration'"
+markers = ["integration: needs a real Redis and a real Postgres"]
 
 [tool.mypy]
 python_version = "3.12"

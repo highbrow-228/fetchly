@@ -15,7 +15,8 @@ class MembershipTracker:
 
     async def __call__(self, update: ChatMemberUpdated) -> None:
         active = (
-            update.new_chat_member.status not in gateway_settings.gone_statuses
+            update.new_chat_member.status
+            not in gateway_settings.absent_statuses
         )
         await self._chats.set_active(
             update.chat.id, update.chat.type, active=active

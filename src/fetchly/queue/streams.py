@@ -1,6 +1,7 @@
 # Standard library imports
 import json
 import time
+from collections.abc import Sequence
 from typing import Any, Optional
 
 # Third-party imports
@@ -10,6 +11,17 @@ from redis.exceptions import ResponseError
 # Local imports
 from fetchly.queue.config import queue_settings
 from fetchly.queue.models import Delivery, Job
+
+# Redis names the running stack holds jobs under
+# a rename loses what is queued
+_STREAM = "fetchly:jobs"
+# The jobs that were given up on
+_DEAD_STREAM = "fetchly:jobs:dead"
+# Consumer group the workers read the stream as
+_GROUP = "workers"
+# Sorted set of the jobs waiting for their next try
+# "<entry id>|<fields as JSON>" by due time
+_DELAYED = "fetchly:jobs:delayed"
 
 # Moves the jobs that are due back to the stream
 # atomic, so two workers never move the same one
@@ -45,8 +57,8 @@ class JobQueue:
     async def ensure_group(self) -> None:
         try:
             await self._redis.xgroup_create(
-                queue_settings.stream,
-                queue_settings.group,
+                _STREAM,
+                _GROUP,
                 id="0",
                 mkstream=True,
             )
@@ -54,13 +66,18 @@ class JobQueue:
             if "BUSYGROUP" not in str(error):
                 raise
 
-    async def enqueue(self, job: Job) -> None:
-        await self._redis.xadd(queue_settings.stream, job.to_fields())
+    async def enqueue_many(self, jobs: Sequence[Job]) -> None:
+        """Queue the jobs, all or none."""
+        async with self._redis.pipeline(transaction=True) as pipe:
+            for job in jobs:
+                pipe.xadd(_STREAM, job.to_fields())
+
+            await pipe.execute()
 
     async def next(self) -> Optional[Delivery]:
         """Take an abandoned job if there is one, else wait for a new one."""
         await self._promote(
-            keys=[queue_settings.delayed, queue_settings.stream],
+            keys=[_DELAYED, _STREAM],
             args=[time.time()],
         )
 
@@ -71,8 +88,8 @@ class JobQueue:
         progress.
         """
         await self._redis.xclaim(
-            queue_settings.stream,
-            queue_settings.group,
+            _STREAM,
+            _GROUP,
             self._consumer,
             0,
             [delivery.id],
@@ -81,8 +98,8 @@ class JobQueue:
 
     async def ack(self, delivery: Delivery) -> None:
         async with self._redis.pipeline(transaction=True) as pipe:
-            pipe.xack(queue_settings.stream, queue_settings.group, delivery.id)
-            pipe.xdel(queue_settings.stream, delivery.id)
+            pipe.xack(_STREAM, _GROUP, delivery.id)
+            pipe.xdel(_STREAM, delivery.id)
             await pipe.execute()
 
     async def retry(self, delivery: Delivery, delay_seconds: float) -> None:
@@ -97,43 +114,45 @@ class JobQueue:
         member = f"{delivery.id}|{json.dumps(fields)}"
 
         async with self._redis.pipeline(transaction=True) as pipe:
-            pipe.zadd(
-                queue_settings.delayed, {member: time.time() + delay_seconds}
-            )
-            pipe.xack(queue_settings.stream, queue_settings.group, delivery.id)
-            pipe.xdel(queue_settings.stream, delivery.id)
+            pipe.zadd(_DELAYED, {member: time.time() + delay_seconds})
+            pipe.xack(_STREAM, _GROUP, delivery.id)
+            pipe.xdel(_STREAM, delivery.id)
             await pipe.execute()
 
     async def bury(self, delivery: Delivery) -> None:
-        await self._move(
-            delivery.id, queue_settings.dead_stream, delivery.job.to_fields()
-        )
+        await self._move_to_dead(delivery.id, delivery.job.to_fields())
 
     async def length(self) -> int:
-        return int(await self._redis.xlen(queue_settings.stream)) + int(
-            await self._redis.zcard(queue_settings.delayed)
+        return int(await self._redis.xlen(_STREAM)) + int(
+            await self._redis.zcard(_DELAYED)
         )
 
     async def dead_length(self) -> int:
-        return await self._redis.xlen(queue_settings.dead_stream)
+        return await self._redis.xlen(_DEAD_STREAM)
 
-    async def _move(
-        self, entry_id: str, stream: str, fields: dict[Any, Any]
+    async def _move_to_dead(
+        self, entry_id: str, fields: dict[Any, Any]
     ) -> None:
-        """Add the fields to `stream` and remove the original entry,
-        atomically.
+        """Add the fields to the dead stream and remove the original entry,
+        atomically. The oldest dead entries make room for the new one.
         """
         async with self._redis.pipeline(transaction=True) as pipe:
-            pipe.xadd(stream, fields)
-            pipe.xack(queue_settings.stream, queue_settings.group, entry_id)
-            pipe.xdel(queue_settings.stream, entry_id)
+            # About, not exactly: Redis trims whole nodes, which is cheap
+            pipe.xadd(
+                _DEAD_STREAM,
+                fields,
+                maxlen=queue_settings.dead_max_length,
+                approximate=True,
+            )
+            pipe.xack(_STREAM, _GROUP, entry_id)
+            pipe.xdel(_STREAM, entry_id)
             await pipe.execute()
 
     async def _read_new(self) -> Optional[Delivery]:
         reply: Any = await self._redis.xreadgroup(
-            queue_settings.group,
+            _GROUP,
             self._consumer,
-            {queue_settings.stream: ">"},
+            {_STREAM: ">"},
             count=1,
             block=self._block_ms,
         )
@@ -157,8 +176,8 @@ class JobQueue:
 
     async def _claim_stale(self) -> Optional[Delivery]:
         reply = await self._redis.xautoclaim(
-            queue_settings.stream,
-            queue_settings.group,
+            _STREAM,
+            _GROUP,
             self._consumer,
             min_idle_time=self._claim_idle_ms,
             count=1,
@@ -187,13 +206,13 @@ class JobQueue:
         try:
             return Job.from_fields(fields)
         except (KeyError, ValueError):
-            await self._move(entry_id, queue_settings.dead_stream, fields)
+            await self._move_to_dead(entry_id, fields)
             return None
 
     async def _deliveries(self, entry_id: str) -> int:
         pending = await self._redis.xpending_range(
-            queue_settings.stream,
-            queue_settings.group,
+            _STREAM,
+            _GROUP,
             min=entry_id,
             max=entry_id,
             count=1,

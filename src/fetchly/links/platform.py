@@ -3,15 +3,11 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 # Local imports
-from fetchly.links.config import links_settings
-from fetchly.links.enums import Platform
-
-
-def platform_for_host(host: str) -> Optional[Platform]:
-    return links_settings.hosts.get(
-        host.lower().rstrip(".").removeprefix("www.")
-    )
+from fetchly.domain.enums import Platform
+from fetchly.platforms.registry import profile_for_host
 
 
 def detect_platform(url: str) -> Optional[Platform]:
-    return platform_for_host(urlsplit(url).hostname or "")
+    profile = profile_for_host(urlsplit(url).hostname or "")
+
+    return profile.platform if profile else None

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 # Local imports
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind
 from fetchly.extractors.errors import NoMediaError
 from fetchly.extractors.models import ExtractorOptions, ProcessOutput
 from fetchly.extractors.workspace import Workspace
@@ -26,7 +26,7 @@ def _extractor(
     """An extractor whose yt-dlp run leaves the given entries behind."""
 
     async def run_process(
-        command: list[str], timeout_seconds: float
+        command: list[str], timeout_seconds: float, tool: str = ""
     ) -> ProcessOutput:
         workdir = Path(command[command.index("--paths") + 1])
         lines = []
@@ -39,7 +39,7 @@ def _extractor(
 
         return ProcessOutput(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("fetchly.extractors.ytdlp.run_process", run_process)
+    monkeypatch.setattr("fetchly.extractors.tool.run_process", run_process)
     options = ExtractorOptions(
         timeout_seconds=30,
         max_bytes=50_000_000,

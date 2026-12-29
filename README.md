@@ -63,7 +63,56 @@ webhook на локальному сервері. Після `logOut` Telegram �
 | `make up`      | зібрати образи і запустити все                 |
 | `make down`    | зупинити (томи лишаються)                      |
 | `make logs`    | логи всіх сервісів                             |
-| `make lint`    | `black --check`, `ruff check`, `mypy` (потрібен [uv](https://docs.astral.sh/uv/)) |
+| `make lint`    | `isort --check-only`, `black --check`, `ruff check`, `mypy` (потрібен [uv](https://docs.astral.sh/uv/)) |
+| `make format`  | `isort` і `black` для `src` і `tests`          |
+| `make test`    | юніт-тести                                     |
+| `make deploy TAG=sha-…`   | запустити опубліковані образи, див. [Деплой і відкат](#деплой-і-відкат) |
+| `make rollback TAG=sha-…` | повернути попередні образи без відкату міграцій |
+
+### Деплой і відкат
+
+`make up` збирає образи на місці. Інший шлях – запускати ті, що зібрав GitHub:
+після успішних перевірок кожного коміту в `main` workflow `release.yml` публікує
+`fetchly-app` і `fetchly-bot-api` у GHCR з тегом `sha-<перші 7 символів коміту>`,
+для amd64 і arm64. З pull request нічого не публікується.
+
+```sh
+docker login ghcr.io          # один раз, якщо пакети приватні
+make deploy TAG=sha-1a2b3c4
+```
+
+`make deploy` іде кроками і зупиняється на першому невдалому:
+
+1. Завантажує обидва образи.
+2. Звіряє `SHARED_DIR`: шлях спільної теки вшито в образ під час збірки
+   (`/var/lib/fetchly/shared`). Якщо в `.env` інший, образ із GHCR не підійде:
+   приберіть `SHARED_DIR` з `.env` або збирайте на місці через `make up`.
+3. Робить `pg_dump` у `backups/` і перевіряє, що дамп не порожній і містить дані
+   таблиць.
+4. Застосовує міграції.
+5. Перезапускає сервіси, зберігаючи число реплік воркера (зупинені теж рахуються).
+6. Чекає, поки `/readyz` gateway і кожного воркера відповість 200, до
+   `DEPLOY_READY_WAIT_SECONDS` (300).
+
+До кроку 4 нічого не змінюється. Якщо впав крок 4, 5 чи 6, скрипт друкує готову
+команду відкату з попереднім тегом:
+
+```sh
+make rollback TAG=sha-0f9e8d7
+```
+
+Відкат повертає попередні образи і чекає `/readyz`. Міграцій він не відкочує,
+тому кожна міграція має працювати з кодом попередньої версії: нову колонку
+спершу додають, а старою перестають користуватись лише в наступному релізі.
+Якщо базу все ж треба повернути, дамп із кроку 3 відновлюється через
+`pg_restore`.
+
+Образи беруться з `ghcr.io/highbrow-228/`. Інший реєстр:
+`make deploy TAG=… IMAGE_PREFIX=registry.example.com/team/`. Повернутись до
+образів, зібраних на місці: `make rollback TAG=latest IMAGE_PREFIX=`.
+
+Автоматичного деплою немає: GitHub лише публікує образи, а `make deploy`
+запускає людина на сервері.
 
 ### Команди бота
 
@@ -103,6 +152,10 @@ webhook на локальному сервері. Після `logOut` Telegram �
 | | `CACHE_TTL_SECONDS` | час життя `file_id` у Redis (у Postgres без терміну) |
 | | `PAUSE_BASE_SECONDS`, `PAUSE_MAX_SECONDS` | пауза платформи після блокування: старт і стеля |
 | | `MAINTENANCE_INTERVAL_SECONDS`, `WORKER_STOP_GRACE_SECONDS` | обслуговування і час на завершення при зупинці |
+| | `WORKDIR_STALE_SECONDS` | вік, після якого покинуту теку завантаження видаляють; має бути довшим за найдовшу задачу |
+| | `JOB_EVENTS_RETENTION_MONTHS`, `DOWNLOADS_RETENTION_MONTHS` | скільки повних місяців, крім поточного, зберігаються хід задач (типово 1: подія живе від 28 до приблизно 62 днів, бо видаляється цілий календарний місяць) і журнал завантажень (12); старші партиції видаляються безповоротно, 0 = не видаляти |
+| | `QUEUE_DEAD_MAX_LENGTH` | приблизна довжина мертвого stream (1000); найстаріші записи витісняються |
+| | `GATEWAY_SHUTDOWN_WAIT_SECONDS`, `GATEWAY_STOP_GRACE_SECONDS` | скільки gateway при зупинці доробляє прийняті оновлення; друге значення має бути більшим |
 | Запасний бот | `HELPER_BOT`, `HELPER_BOT_INSTAGRAM`, `HELPER_BOT_TIKTOK`, `HELPER_SESSION`, `HELPER_TIMEOUT_SECONDS` | кому пересилати невдалі посилання, сесія акаунта, час очікування |
 | Шляхи | `SHARED_DIR`, `COOKIES_DIR` | спільний том worker ↔ bot-api і тека cookies у контейнері |
 | Проксі | `PROXY_TIKTOK`, `PROXY_INSTAGRAM`, `PROXY_YOUTUBE`, `PROXY_TWITTER`, `PROXY_REDDIT`, `PROXY_FACEBOOK` | проксі на платформу; порожньо = напряму |
@@ -214,19 +267,131 @@ PROXY_TIKTOK=http://proxy.example:3128
 `fetchly_platform_blocks_total`, `fetchly_jobs_enqueued_total`, `fetchly_rate_limited_total`,
 `fetchly_queue_length`, `fetchly_dead_jobs`.
 
+`GET /healthz` каже, що процес живий; ним користується healthcheck у compose.
+`GET /readyz` перевіряє Redis і Postgres одним дешевим запитом до кожного і відповідає
+200 або 503 з назвою частини, що не відповіла: `{"detail": "not ready: postgres"}`.
+Ним користується `make deploy`.
+
 Логи у форматі JSON. Текст повідомлень та імена користувачів не зберігаються і не
-логуються: у логах лише id чату, платформа і результат.
+логуються: у логах лише id чату, платформа і результат. Посилань у логах немає.
+
+### Хід задачі
+
+Кожна подія, яку воркер логує під час спроби задачі, зберігається ще й у таблиці
+`job_events`, щоб можна було побачити, що сталося з конкретним посиланням:
+
+```sh
+curl -s -H "Authorization: Bearer $ADMIN_TOKEN" \
+  "http://127.0.0.1:19091/events?url=7412345678901234567&limit=50"
+```
+
+Фільтри: `job_id`, `url` (частина посилання), `platform`, `event`, `level`, `limit`
+(типово 200, найбільше 2000). Відповідь – найновіші події, від старішої до новішої.
+Без `ADMIN_TOKEN` ендпоінт відповідає 403.
+
+На відміну від логів, `job_events` **зберігає посилання, id чату й id повідомлення**
+поруч із назвою події та її полями. Тому:
+
+- таблиця чиститься сама: лишаються поточний місяць і `JOB_EVENTS_RETENTION_MONTHS`
+  календарних місяців (типово 1). Першого числа старша партиція стає зайвою, і
+  найближче коло обслуговування воркера (кожні `MAINTENANCE_INTERVAL_SECONDS`, типово
+  6 годин) видаляє її цілою, безповоротно. Тож подія живе від 28 до приблизно 62 днів,
+  а якщо воркери не працюють чи коло падає – довше. Партицію `job_events_default`
+  (рядки з датою поза створеними місяцями) обслуговування не чіпає;
+- журнал завантажень `downloads` (без посилань) зберігається
+  `DOWNLOADS_RETENTION_MONTHS` місяців (12);
+- мертвий stream із задачами, які не вдалися остаточно, теж містить посилання і
+  обмежений `QUEUE_DEAD_MAX_LENGTH` записами (1000);
+- дампи з `make deploy` у `backups/` – це копія Postgres, тобто `job_events` і
+  `downloads` разом; Redis із чергою і мертвим stream у дамп не входить. Файли може
+  читати лише власник. Старі дампи видаляйте самі.
 
 ## Розробка
 
 ```sh
 uv sync
-make lint
-uv run pytest
+make format   # isort і black для src і tests
+make lint     # isort, black, ruff, mypy
+make test     # юніт-тести, без Docker
 ```
 
-Те саме GitHub Actions запускає на кожен pull request і на кожен push у `main`:
-`.github/workflows/checks.yml`.
+Інтеграційні тести ходять у справжні Redis і Postgres. Вони очищають обидва
+сховища, тому приймають лише тимчасові: з паролем `integration-only`, базою
+`fetchly_test`, порожні й не на портах бойового стека. `.env` вони не читають.
 
-Структура пакета: `src/fetchly/` (`gateway`, `worker`, `queue`, `extractors`, `cache`,
-`ratelimit`, `db`, `links`, `telemetry`).
+```sh
+docker run --rm -d --name fetchly-it-redis -p 127.0.0.1:16379:6379 \
+  redis:8-alpine redis-server --requirepass integration-only --save ""
+docker run --rm -d --name fetchly-it-postgres -p 127.0.0.1:15432:5432 \
+  -e POSTGRES_USER=fetchly_test -e POSTGRES_PASSWORD=integration-only \
+  -e POSTGRES_DB=fetchly_test postgres:17-alpine
+# Postgres приймає з'єднання не одразу
+until docker exec fetchly-it-postgres pg_isready -q -U fetchly_test; do sleep 1; done
+FETCHLY_TEST_REDIS_PORT=16379 FETCHLY_TEST_POSTGRES_PORT=15432 \
+  uv run pytest -m integration
+docker stop fetchly-it-redis fetchly-it-postgres
+```
+
+GitHub Actions на кожен pull request і на кожен push у `main` запускає окремі
+перевірки: лінт з юніт-тестами, інтеграційні тести, збірку обох Docker-образів
+без публікації і пошук відомих вразливостей у залежностях з `uv.lock`
+(`.github/workflows/checks.yml`). Остання поки лише попереджає і merge не
+блокує. Dependabot раз на тиждень пропонує оновлення пакетів Python, GitHub
+Actions і базових образів, по одному pull request на кожну групу.
+
+## Будова коду
+
+Пакети в `src/fetchly/` імпортують лише ті, що стоять у таблиці вище за них. Це
+перевіряє `tests/test_import_direction.py`.
+
+| Пакет | Що в ньому |
+|---|---|
+| `domain` | `Platform`, `MediaKind`, `Result`, `LogEvent`, хеш посилання; нічого з проєкту не імпортує |
+| `platforms` | по класу на платформу: хости, вигляд посилання на допис, модулі yt-dlp і gallery-dl, поля метаданих |
+| `config.py` | `Settings`: усе, що читається з `.env` |
+| `telemetry` | логи, метрики, `/healthz`, `/readyz`, збирач ходу задачі |
+| `queue` | Redis Streams: черга, повтори, мертвий stream, лічильник посилань повідомлення |
+| `ratelimit` | ліміти прийому й надсилання, пауза платформи |
+| `links` | посилання з тексту → канонічне посилання |
+| `db` | репозиторії Postgres, місячні партиції, міграції Alembic |
+| `cache` | `file_id` уже надісланих медіа: Redis, за ним Postgres |
+| `extractors` | yt-dlp і gallery-dl, робоча тека, підпис, слайдшоу |
+| `materials` | тип матеріалу (сторіс, відео, альбом, фото) і його парсер |
+| `fallback` | запасні боти через акаунт Telegram, вхід в акаунт |
+| `resources.py` | відкриває Redis, БД, бота, чергу й метрики для обох сервісів і закриває їх |
+| `gateway` | webhook, доступ до чату, прийом посилань, команди |
+| `worker` | споживач черги, обробка задачі, надсилання, звіт, обслуговування |
+
+### Як додати платформу
+
+1. Додайте значення в `Platform` (`domain/enums.py`).
+2. Створіть `platforms/<назва>.py` з класом-нащадком `PlatformProfile`: `hosts`,
+   `post_path` (регулярний вираз шляху одного допису), `ytdlp_extractors` і, якщо
+   платформу вміє gallery-dl, `gallery_dl_module` та `gallery_dl_fields`. Посилання, яке
+   не зводиться до шляху, описує власний `canonical_url` (приклади: `youtube.py`,
+   `facebook.py`).
+3. Додайте клас у `platforms/registry.py`.
+4. Якщо потрібен проксі, додайте поле `proxy_<назва>` у `Settings` і рядок у
+   `Settings.proxies`. Без нього платформа працює напряму.
+5. Додайте посилання платформи в таблиці `tests/test_normalize.py`.
+
+Розбір посилань, екстрактори, підпис і класифікатор самі візьмуть решту з класу.
+
+### Як додати екстрактор
+
+Інструмент командного рядка – нащадок `ToolExtractor` (`extractors/tool.py`): `name`,
+`_arguments` (команда без проксі, cookies і посилання) та `_read` (що лишилось у
+робочій теці після запуску, або помилка з `extractors/errors.py`). Робочу теку,
+проксі, cookies, таймаут і прибирання після збою дає базовий клас. Усе інше – будь-який
+клас із `name`, `supports(url)` і `extract(url)` (`extractors/base.py`).
+
+Новий екстрактор додається в ланцюжок у `build_registry` (`extractors/registry.py`):
+порядок у ланцюжку і є порядком спроб.
+
+### Як додати тип матеріалу
+
+1. Додайте значення в `MaterialKind` (`materials/enums.py`).
+2. Навчіть `classify` (`materials/classify.py`) його розпізнавати.
+3. Напишіть парсер із методом `parse(media) -> MediaResult` або візьміть наявний
+   (`AsIsParser`, `PhotosWithSoundParser`) і додайте запис у `build_parsers`
+   (`materials/registry.py`).

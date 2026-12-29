@@ -2,7 +2,7 @@
 from pydantic import BaseModel, Field
 
 # Local imports
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import Platform
 
 
 class Link(BaseModel, frozen=True):

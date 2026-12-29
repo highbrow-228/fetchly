@@ -4,8 +4,9 @@ from pydantic import ValidationError
 
 # Local imports
 from fetchly.db import JobEventRepository
+from fetchly.db.models import JobEventFilter
 from fetchly.telemetry.auth import forbidden, has_admin_token
-from fetchly.worker.models import JobEventFilter, JobEvents
+from fetchly.worker.models import JobEvents
 
 
 def add_job_routes(
@@ -24,16 +25,7 @@ def add_job_routes(
         except ValidationError as error:
             return web.json_response({"detail": str(error)}, status=400)
 
-        body = JobEvents(
-            events=await events.find(
-                job_id=wanted.job_id,
-                url=wanted.url,
-                platform=wanted.platform,
-                event=wanted.event,
-                level=wanted.level,
-                limit=wanted.limit,
-            )
-        )
+        body = JobEvents(events=await events.find(wanted))
 
         return web.json_response(body.model_dump(mode="json"))
 

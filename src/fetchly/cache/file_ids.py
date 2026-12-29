@@ -1,5 +1,4 @@
 # Standard library imports
-import hashlib
 import json
 from typing import Any, Optional
 
@@ -9,8 +8,8 @@ from redis.asyncio import Redis
 # Local imports
 from fetchly.cache.models import CachedItem, CachedMedia
 from fetchly.db import MediaRepository
-from fetchly.extractors.enums import MediaKind
-from fetchly.links.enums import Platform
+from fetchly.domain.digest import url_digest
+from fetchly.domain.enums import MediaKind, Platform
 
 
 class FileIdCache:
@@ -67,7 +66,7 @@ class FileIdCache:
 
 def _key(url: str) -> str:
     # v2: the payload carries the caption next to the items
-    return "fetchly:cache:v2:" + hashlib.sha256(url.encode()).hexdigest()
+    return "fetchly:cache:v2:" + url_digest(url)
 
 
 def _decode(payload: dict[str, Any]) -> CachedMedia:

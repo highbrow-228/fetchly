@@ -14,11 +14,11 @@ from redis.exceptions import RedisError
 
 # Local imports
 from fetchly.db import JobEventRepository
-from fetchly.extractors.enums import Result
+from fetchly.domain.enums import Result
+from fetchly.domain.models import LogEvent
 from fetchly.extractors.errors import ExtractionError
 from fetchly.queue import JobQueue
 from fetchly.queue.models import Delivery
-from fetchly.telemetry.models import LogEvent
 from fetchly.telemetry.trace import job_trace
 from fetchly.worker.config import worker_settings
 from fetchly.worker.errors import SendError
