@@ -99,6 +99,15 @@ class Settings(BaseSettings):
         le=65535,
         description="Port the gateway serves Prometheus metrics on",
     )
+    gateway_shutdown_wait_seconds: int = Field(
+        default=20,
+        ge=0,
+        description=(
+            "Seconds a stopping gateway keeps handling the updates it has"
+            " already taken from Telegram; stop_grace_period of the gateway"
+            " in compose must be longer"
+        ),
+    )
     worker_metrics_port: int = Field(
         default=19091,
         ge=1,

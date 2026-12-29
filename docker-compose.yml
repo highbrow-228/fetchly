@@ -100,6 +100,9 @@ services:
     <<: *app
     command: ["uv", "run", "--no-sync", "python", "-m", "fetchly.gateway"]
     depends_on: *app-depends
+    # Longer than GATEWAY_SHUTDOWN_WAIT_SECONDS
+    # the updates in progress are finished first, then everything is closed
+    stop_grace_period: ${GATEWAY_STOP_GRACE_SECONDS:-30}s
     ports:
       - "127.0.0.1:${GATEWAY_METRICS_PORT:-19090}:${GATEWAY_METRICS_PORT:-19090}"
     healthcheck:

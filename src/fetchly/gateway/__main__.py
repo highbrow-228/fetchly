@@ -91,6 +91,7 @@ async def run(settings: Settings) -> None:
             bot,
             secret=settings.webhook_secret.get_secret_value(),
             path=settings.webhook_path,
+            shutdown_wait_seconds=settings.gateway_shutdown_wait_seconds,
         ),
         settings.gateway_port,
     )
