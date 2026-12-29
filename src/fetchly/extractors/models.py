@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Optional
 
 # Third-party imports
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 # Local imports
 from fetchly.extractors.enums import MediaKind
@@ -93,7 +93,7 @@ class ExtractorOptions(BaseModel, frozen=True):
             " skipped"
         )
     )
-    proxies: dict[Platform, str] = Field(
+    proxies: dict[Platform, SecretStr] = Field(
         description="Proxy URL per platform; empty = connect directly"
     )
 

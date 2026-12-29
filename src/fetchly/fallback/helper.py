@@ -382,7 +382,7 @@ def build_helper(
         store,
         bots,
         api_id=settings.telegram_api_id,
-        api_hash=settings.telegram_api_hash,
+        api_hash=settings.telegram_api_hash.get_secret_value(),
     )
 
 

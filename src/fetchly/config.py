@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Annotated, Literal, Optional, Self
 
 # Third-party imports
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -15,17 +15,22 @@ _LOG_LEVEL_ALIASES = {"WARN": "WARNING", "FATAL": "CRITICAL"}
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+        # A refused value would be printed with the secrets next to it
+        hide_input_in_errors=True,
+    )
 
     # Telegram
-    bot_token: str = Field(description="Bot token from @BotFather")
+    bot_token: SecretStr = Field(description="Bot token from @BotFather")
     telegram_api_id: int = Field(
         description="Application id from https://my.telegram.org"
     )
-    telegram_api_hash: str = Field(
+    telegram_api_hash: SecretStr = Field(
         description="Application hash from https://my.telegram.org"
     )
-    webhook_secret: str = Field(
+    webhook_secret: SecretStr = Field(
         description=(
             "Secret Telegram sends with every update; updates without it are"
             " rejected"
@@ -36,8 +41,8 @@ class Settings(BaseSettings):
         pattern=r"^/",
         description="Path of the gateway Telegram sends the updates to",
     )
-    admin_token: str = Field(
-        default="",
+    admin_token: SecretStr = Field(
+        default=SecretStr(""),
         description=(
             "Secret the endpoints that change the service ask for, as"
             " `Authorization: Bearer <token>`; empty = they refuse everyone"
@@ -115,7 +120,7 @@ class Settings(BaseSettings):
         default=54329, ge=1, le=65535, description="Postgres port"
     )
     postgres_user: str = Field(default="fetchly", description="Postgres user")
-    postgres_password: str = Field(description="Postgres password")
+    postgres_password: SecretStr = Field(description="Postgres password")
     postgres_db: str = Field(
         default="fetchly", description="Postgres database name"
     )
@@ -131,7 +136,7 @@ class Settings(BaseSettings):
     redis_port: int = Field(
         default=63790, ge=1, le=65535, description="Redis port"
     )
-    redis_password: str = Field(description="Redis password")
+    redis_password: SecretStr = Field(description="Redis password")
     redis_socket_timeout_margin_seconds: int = Field(
         default=5,
         ge=0,
@@ -312,8 +317,8 @@ class Settings(BaseSettings):
     )
 
     # Helper bot
-    helper_session: str = Field(
-        default="",
+    helper_session: SecretStr = Field(
+        default=SecretStr(""),
         description=(
             "Session of the Telegram account that writes to the helper bot;"
             " empty = off"
@@ -360,28 +365,28 @@ class Settings(BaseSettings):
     )
 
     # Per-platform proxies (empty = direct connection)
-    proxy_tiktok: str = Field(
-        default="",
+    proxy_tiktok: SecretStr = Field(
+        default=SecretStr(""),
         description="Proxy URL for TikTok; empty = direct connection",
     )
-    proxy_instagram: str = Field(
-        default="",
+    proxy_instagram: SecretStr = Field(
+        default=SecretStr(""),
         description="Proxy URL for Instagram; empty = direct connection",
     )
-    proxy_youtube: str = Field(
-        default="",
+    proxy_youtube: SecretStr = Field(
+        default=SecretStr(""),
         description="Proxy URL for YouTube; empty = direct connection",
     )
-    proxy_twitter: str = Field(
-        default="",
+    proxy_twitter: SecretStr = Field(
+        default=SecretStr(""),
         description="Proxy URL for X/Twitter; empty = direct connection",
     )
-    proxy_reddit: str = Field(
-        default="",
+    proxy_reddit: SecretStr = Field(
+        default=SecretStr(""),
         description="Proxy URL for Reddit; empty = direct connection",
     )
-    proxy_facebook: str = Field(
-        default="",
+    proxy_facebook: SecretStr = Field(
+        default=SecretStr(""),
         description="Proxy URL for Facebook; empty = direct connection",
     )
 
@@ -438,7 +443,7 @@ class Settings(BaseSettings):
         return URL.create(
             "postgresql+asyncpg",
             username=self.postgres_user,
-            password=self.postgres_password,
+            password=self.postgres_password.get_secret_value(),
             host=self.postgres_host,
             port=self.postgres_port,
             database=self.postgres_db,
@@ -460,7 +465,7 @@ class Settings(BaseSettings):
         return self.max_file_size_mb * 1024 * 1024
 
     @property
-    def proxies(self) -> dict[Platform, str]:
+    def proxies(self) -> dict[Platform, SecretStr]:
         return {
             Platform.TIKTOK: self.proxy_tiktok,
             Platform.INSTAGRAM: self.proxy_instagram,

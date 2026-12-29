@@ -89,7 +89,7 @@ async def run(settings: Settings) -> None:
         build_webhook_app(
             dispatcher,
             bot,
-            secret=settings.webhook_secret,
+            secret=settings.webhook_secret.get_secret_value(),
             path=settings.webhook_path,
         ),
         settings.gateway_port,
@@ -97,12 +97,12 @@ async def run(settings: Settings) -> None:
     telemetry_site = await start_site(telemetry, settings.gateway_metrics_port)
 
     try:
-        await leave_cloud_api(settings.bot_token, redis)
+        await leave_cloud_api(settings.bot_token.get_secret_value(), redis)
 
         await register_webhook(
             bot,
             settings.webhook_url,
-            settings.webhook_secret,
+            settings.webhook_secret.get_secret_value(),
             dispatcher.resolve_used_update_types(),
         )
 

@@ -58,12 +58,14 @@ async def run(settings: Settings) -> None:
     )
     workspace = Workspace(settings.shared_dir, settings.cookies_dir)
 
-    helper_sessions = HelperSessionStore(redis, settings.helper_session)
+    helper_sessions = HelperSessionStore(
+        redis, settings.helper_session.get_secret_value()
+    )
     helper = build_helper(settings, redis, workspace, helper_sessions)
     helper_login = HelperLoginService(
         helper_sessions,
         api_id=settings.telegram_api_id,
-        api_hash=settings.telegram_api_hash,
+        api_hash=settings.telegram_api_hash.get_secret_value(),
     )
 
     queue = JobQueue(
@@ -138,9 +140,13 @@ async def run(settings: Settings) -> None:
         telemetry,
         helper_login,
         helper,
-        admin_token=settings.admin_token,
+        admin_token=settings.admin_token.get_secret_value(),
     )
-    add_job_routes(telemetry, events, admin_token=settings.admin_token)
+    add_job_routes(
+        telemetry,
+        events,
+        admin_token=settings.admin_token.get_secret_value(),
+    )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

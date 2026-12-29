@@ -46,4 +46,4 @@ def create_bot(settings: Settings) -> Bot:
 
     session.middleware(RetryAfterMiddleware(settings.telegram_retry_attempts))
 
-    return Bot(settings.bot_token, session=session)
+    return Bot(settings.bot_token.get_secret_value(), session=session)

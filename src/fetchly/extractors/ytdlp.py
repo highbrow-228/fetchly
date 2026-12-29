@@ -81,8 +81,9 @@ class YtDlpExtractor:
             str(workdir / extractors_settings.ytdlp_meta_file),
         ]  # fmt: skip
 
-        if proxy := options.proxies.get(platform):
-            command += ["--proxy", proxy]
+        proxy = options.proxies.get(platform)
+        if proxy is not None and proxy.get_secret_value():
+            command += ["--proxy", proxy.get_secret_value()]
 
         if cookies := await self._workspace.cookies(platform, workdir):
             command += ["--cookies", str(cookies)]
