@@ -13,6 +13,7 @@ from sqlalchemy.pool import StaticPool
 
 # Local imports
 from fetchly.db import JobEventRepository
+from fetchly.db.models import JobEventFilter
 from fetchly.domain.models import LogEvent
 
 _STORY = "https://www.instagram.com/stories/some_user/3141592653589793238"
@@ -116,7 +117,7 @@ def test_recorded_event_is_found_with_everything_known_about_it(
 
     async def scenario() -> list[dict[str, Any]]:
         await _record(repository, [event])
-        found = await repository.find(limit=10)
+        found = await repository.find(JobEventFilter(limit=10))
 
         return [record.model_dump() for record in found]
 
@@ -146,7 +147,10 @@ def test_newest_events_are_returned_oldest_first(
         # Two events of the same moment keep the order of writing
         await _record(repository, [_event(2, "second"), _event(3, "fourth")])
 
-        return [record.event for record in await repository.find(limit=3)]
+        return [
+            record.event
+            for record in await repository.find(JobEventFilter(limit=3))
+        ]
 
     assert asyncio.run(scenario()) == ["second", "third", "fourth"]
 
@@ -179,7 +183,7 @@ def test_only_events_matching_every_filter_are_found(
             platform="tiktok",
             url="https://www.tiktok.com/@some-user/video/7412345678901234567",
         )
-        found = await repository.find(**filters, limit=10)
+        found = await repository.find(JobEventFilter(**filters, limit=10))
 
         return [record.event for record in found]
 

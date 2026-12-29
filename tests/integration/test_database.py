@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 # Local imports
 from fetchly.db import DownloadRepository, JobEventRepository
+from fetchly.db.models import JobEventFilter
 from fetchly.db.partitions import MonthlyPartitions, partition_ddl
 from fetchly.db.tables import Base
 from fetchly.domain.enums import Result
@@ -175,7 +176,9 @@ def test_job_events_are_found_by_a_part_of_the_link(
                 ],
             )
 
-            found = await events.find(url="7412345678901234567", limit=10)
+            found = await events.find(
+                JobEventFilter(url="7412345678901234567", limit=10)
+            )
 
             return [(row.job_id, row.event, row.fields) for row in found]
         finally:

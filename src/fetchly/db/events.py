@@ -1,12 +1,11 @@
 # Standard library imports
-from typing import Optional
 
 # Third-party imports
 from sqlalchemy import insert, select
 
 # Local imports
 from fetchly.db.engine import SessionFactory
-from fetchly.db.models import JobEventRecord
+from fetchly.db.models import JobEventFilter, JobEventRecord
 from fetchly.db.tables import JobEvent
 from fetchly.domain.models import LogEvent
 
@@ -53,40 +52,31 @@ class JobEventRepository:
         async with self._sessions.begin() as session:
             await session.execute(insert(JobEvent), rows)
 
-    async def find(
-        self,
-        *,
-        job_id: Optional[str] = None,
-        url: Optional[str] = None,
-        platform: Optional[str] = None,
-        event: Optional[str] = None,
-        level: Optional[str] = None,
-        limit: int,
-    ) -> list[JobEventRecord]:
-        """The newest `limit` events that match every given filter, oldest
-        first. `url` matches any link that contains it.
+    async def find(self, wanted: JobEventFilter) -> list[JobEventRecord]:
+        """The newest `wanted.limit` events that match every given filter,
+        oldest first.
         """
         statement = select(JobEvent)
-        if job_id is not None:
-            statement = statement.where(JobEvent.job_id == job_id)
+        if wanted.job_id is not None:
+            statement = statement.where(JobEvent.job_id == wanted.job_id)
 
-        if url is not None:
+        if wanted.url is not None:
             statement = statement.where(
-                JobEvent.url.contains(url, autoescape=True)
+                JobEvent.url.contains(wanted.url, autoescape=True)
             )
 
-        if platform is not None:
-            statement = statement.where(JobEvent.platform == platform)
+        if wanted.platform is not None:
+            statement = statement.where(JobEvent.platform == wanted.platform)
 
-        if event is not None:
-            statement = statement.where(JobEvent.event == event)
+        if wanted.event is not None:
+            statement = statement.where(JobEvent.event == wanted.event)
 
-        if level is not None:
-            statement = statement.where(JobEvent.level == level)
+        if wanted.level is not None:
+            statement = statement.where(JobEvent.level == wanted.level)
 
         statement = statement.order_by(
             JobEvent.created_at.desc(), JobEvent.id.desc()
-        ).limit(limit)
+        ).limit(wanted.limit)
 
         async with self._sessions() as session:
             rows = (await session.execute(statement)).scalars().all()

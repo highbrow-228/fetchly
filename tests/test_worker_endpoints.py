@@ -10,6 +10,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 # Local imports
 from fetchly.db import JobEventRecord
+from fetchly.db.models import JobEventFilter
 from fetchly.worker.endpoints import add_job_routes
 
 _AUTHORIZED = {"Authorization": "Bearer admin-secret"}
@@ -21,8 +22,8 @@ class FakeEvents:
     def __init__(self) -> None:
         self.asked: list[dict[str, Any]] = []
 
-    async def find(self, **filters: Any) -> list[JobEventRecord]:
-        self.asked.append(filters)
+    async def find(self, wanted: JobEventFilter) -> list[JobEventRecord]:
+        self.asked.append(wanted.model_dump())
 
         return [
             JobEventRecord(
