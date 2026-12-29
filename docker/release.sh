@@ -69,7 +69,6 @@ ready() {
 }
 
 wait_until_ready() {
-    limit=$(setting DEPLOY_READY_WAIT_SECONDS 300)
     gateway_port=$(setting GATEWAY_METRICS_PORT 19090)
     worker_port=$(setting WORKER_METRICS_PORT 19091)
     # The probes take time too, so the limit is a moment, not a count
@@ -129,6 +128,17 @@ if [ -z "$tag" ]; then
     echo "TAG is not set: make $mode TAG=sha-..." >&2
     exit 2
 fi
+
+limit=$(setting DEPLOY_READY_WAIT_SECONDS 300)
+case $limit in
+    "" | *[!0-9]*)
+        echo "DEPLOY_READY_WAIT_SECONDS is not a whole number: $limit" >&2
+        exit 2
+        ;;
+esac
+# The shell would read 08 as an octal number
+limit=$(printf '%s' "$limit" | sed 's/^0*//')
+limit=${limit:-0}
 
 export IMAGE_TAG="$tag"
 export IMAGE_PREFIX="${IMAGE_PREFIX:-}"
