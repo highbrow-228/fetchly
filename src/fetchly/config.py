@@ -1,4 +1,5 @@
 # Standard library imports
+import os
 from pathlib import Path
 from typing import Annotated, Literal, Optional, Self
 
@@ -9,6 +10,35 @@ from sqlalchemy import URL
 
 # Local imports
 from fetchly.domain.enums import Platform
+
+# Variables of earlier releases that are no longer read
+# Starting with one of them set would silently run on another value
+# with a renamed stream that means jobs left behind in the old one
+_REMOVED_VARIABLES = (
+    "QUEUE_STREAM",
+    "QUEUE_DEAD_STREAM",
+    "QUEUE_GROUP",
+    "QUEUE_DELAYED",
+    "GATEWAY_LOGOUT_MARKER",
+    "GATEWAY_GONE_STATUSES",
+    "FALLBACK_SESSION_KEY",
+    "TELEMETRY_BEARER_PREFIX",
+    "LINKS_HOSTS",
+    "LINKS_POST_PATHS",
+    "LINKS_SHORT_HOSTS",
+    "LINKS_SHORT_PATH",
+    "LINKS_FACEBOOK_PARAMS",
+    "LINKS_FACEBOOK_QUERY_PATHS",
+    "LINKS_YOUTUBE_PATH_PREFIXES",
+    "MATERIALS_INSTAGRAM_STORY_PATH",
+    "EXTRACTORS_YTDLP_EXTRACTORS",
+    "EXTRACTORS_GALLERY_DL_MODULES",
+    "EXTRACTORS_YTDLP_META_FILE",
+    "EXTRACTORS_YTDLP_META_TEMPLATE",
+    "EXTRACTORS_GALLERY_DL_EXIT_AUTH",
+    "EXTRACTORS_SLIDESHOW_FILE_NAME",
+    "EXTRACTORS_SLIDESHOW_ROUND_FILE_NAME",
+)
 
 # Names the logging module also accepts
 _LOG_LEVEL_ALIASES = {"WARN": "WARNING", "FATAL": "CRITICAL"}
@@ -458,6 +488,20 @@ class Settings(BaseSettings):
             )
 
         return value
+
+    @model_validator(mode="after")
+    def _no_removed_variables(self) -> Self:
+        # In Docker compose passes every line of .env into the environment
+        # The settings read a name in any case
+        present = {name.upper() for name in os.environ}
+        stale = [name for name in _REMOVED_VARIABLES if name in present]
+        if stale:
+            raise ValueError(
+                "these variables are no longer read, remove them: "
+                + ", ".join(stale)
+            )
+
+        return self
 
     @model_validator(mode="after")
     def _related_values_agree(self) -> Self:

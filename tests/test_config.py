@@ -1,4 +1,5 @@
 # Standard library imports
+import re
 from typing import Any
 
 # Third-party imports
@@ -256,3 +257,75 @@ def test_workdir_age_just_above_the_download_timeout_is_accepted(
     )
 
     assert settings.workdir_stale_seconds == 301
+
+
+def _refusal(monkeypatch: pytest.MonkeyPatch) -> str:
+    with pytest.raises(ValidationError) as caught:
+        _settings(monkeypatch, "INFO")
+
+    return caught.value.errors()[0]["msg"]
+
+
+def test_every_removed_variable_that_is_set_is_named_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The settings that earlier releases read and this one does not
+    removed = [
+        "EXTRACTORS_GALLERY_DL_EXIT_AUTH",
+        "EXTRACTORS_GALLERY_DL_MODULES",
+        "EXTRACTORS_SLIDESHOW_FILE_NAME",
+        "EXTRACTORS_SLIDESHOW_ROUND_FILE_NAME",
+        "EXTRACTORS_YTDLP_EXTRACTORS",
+        "EXTRACTORS_YTDLP_META_FILE",
+        "EXTRACTORS_YTDLP_META_TEMPLATE",
+        "FALLBACK_SESSION_KEY",
+        "GATEWAY_GONE_STATUSES",
+        "GATEWAY_LOGOUT_MARKER",
+        "LINKS_FACEBOOK_PARAMS",
+        "LINKS_FACEBOOK_QUERY_PATHS",
+        "LINKS_HOSTS",
+        "LINKS_POST_PATHS",
+        "LINKS_SHORT_HOSTS",
+        "LINKS_SHORT_PATH",
+        "LINKS_YOUTUBE_PATH_PREFIXES",
+        "MATERIALS_INSTAGRAM_STORY_PATH",
+        "QUEUE_DEAD_STREAM",
+        "QUEUE_DELAYED",
+        "QUEUE_GROUP",
+        "QUEUE_STREAM",
+        "TELEMETRY_BEARER_PREFIX",
+    ]
+    for name in removed:
+        monkeypatch.setenv(name, "custom")
+
+    # Whole names, one of them may be a part of another
+    named = re.findall(r"[A-Z]+(?:_[A-Z]+)+", _refusal(monkeypatch))
+
+    assert sorted(named) == removed
+
+
+def test_removed_variable_with_an_empty_value_is_refused_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("QUEUE_STREAM", "")
+
+    named = re.findall(r"[A-Z]+(?:_[A-Z]+)+", _refusal(monkeypatch))
+
+    assert named == ["QUEUE_STREAM"]
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("QUEUE_DEAD_MAX_LENGTH", "500"),
+        ("GATEWAY_ABSENT_STATUSES", '["left"]'),
+        ("WORKER_TELEGRAM_ALBUM_SIZE", "5"),
+        ("EXTRACTORS_WORKDIR_PREFIX", "job-"),
+    ],
+)
+def test_variable_that_is_still_read_does_not_stop_the_start(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    assert _settings(monkeypatch, "INFO").owner_id == 1001
