@@ -43,6 +43,8 @@ target-version = ["py312"]
 profile = "black"
 line_length = 79
 src_paths = ["src"]
+# The fakes shared by the tests, imported as a top-level module
+known_first_party = ["fakes"]
 import_heading_stdlib = "Standard library imports"
 import_heading_thirdparty = "Third-party imports"
 import_heading_firstparty = "Local imports"

@@ -11,7 +11,14 @@ import structlog
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 # Local imports
-from fetchly.cache.models import CachedItem, CachedMedia
+from fakes import (
+    EmptyCache,
+    FakeChats,
+    FakeLoginAlert,
+    FakeRedis,
+    NeverPaused,
+)
+from fetchly.cache.models import CachedItem
 from fetchly.config import Settings
 from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.errors import ExtractionError, ExtractionFailedError
@@ -103,35 +110,6 @@ class FakeEvents:
         self.attempts.append({**attempt, "events": list(events)})
 
 
-class FakeLock:
-    async def acquire(self) -> bool:
-        return True
-
-    async def release(self) -> None:
-        return None
-
-
-class FakeRedis:
-    def lock(self, name: str, timeout: int, blocking_timeout: int) -> FakeLock:
-        return FakeLock()
-
-
-class EmptyCache:
-    async def get(self, url: str) -> Optional[CachedMedia]:
-        return None
-
-    async def put(self, *_: Any) -> None:
-        return None
-
-
-class NeverPaused:
-    async def is_paused(self, platform: Platform) -> bool:
-        return False
-
-    async def succeeded(self, platform: Platform) -> None:
-        return None
-
-
 class FakeSender:
     async def send(
         self, job: Job, items: list[Outgoing], caption: Optional[str] = None
@@ -156,21 +134,8 @@ class FakeTracker:
         return failed
 
 
-class FakeChats:
-    async def ensure(self, chat_id: int, chat_type: str) -> None:
-        return None
-
-
 class FakeDownloads:
     async def record(self, **row: Any) -> None:
-        return None
-
-
-class FakeLoginAlert:
-    async def refused(self, platform: Platform) -> None:
-        return None
-
-    async def succeeded(self, platform: Platform) -> None:
         return None
 
 

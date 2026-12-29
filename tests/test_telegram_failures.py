@@ -11,6 +11,7 @@ from aiogram.types import Chat, Message, MessageEntity, User
 from structlog.testing import capture_logs
 
 # Local imports
+from fakes import FakeChats, FakeLoginAlert, NoLimits, OpenAccess
 from fetchly.domain.enums import Platform, Result
 from fetchly.gateway.intake import LinkIntake
 from fetchly.queue.models import Job
@@ -64,16 +65,6 @@ class FakeTracker:
         return failed
 
 
-class OpenAccess:
-    async def allows(self, chat_id: int) -> bool:
-        return True
-
-
-class NoLimits:
-    async def exceeded(self, user_id: int, chat_id: int) -> Optional[str]:
-        return None
-
-
 class FakeQueue:
     def __init__(self) -> None:
         self.links: list[str] = []
@@ -82,25 +73,12 @@ class FakeQueue:
         self.links += [job.url for job in jobs]
 
 
-class FakeChats:
-    async def ensure(self, chat_id: int, chat_type: str) -> None:
-        return None
-
-
 class FakeDownloads:
     def __init__(self) -> None:
         self.results: list[tuple[str, str]] = []
 
     async def record(self, *, job_id: str, result: str, **_: Any) -> None:
         self.results.append((job_id, result))
-
-
-class FakeLoginAlert:
-    async def refused(self, platform: Platform) -> None:
-        return None
-
-    async def succeeded(self, platform: Platform) -> None:
-        return None
 
 
 def _report_failure(bot: RefusingBot) -> FakeDownloads:

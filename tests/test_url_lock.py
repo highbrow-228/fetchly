@@ -10,6 +10,7 @@ from redis.exceptions import LockNotOwnedError
 from structlog.testing import capture_logs
 
 # Local imports
+from fakes import EmptyCache, NeverPaused
 from fetchly.cache.models import CachedItem
 from fetchly.config import Settings
 from fetchly.domain.enums import MediaKind, Platform, Result
@@ -74,22 +75,6 @@ class FakeRedis:
 
     def lock(self, name: str, **_: Any) -> FakeLock:
         return self._lock
-
-
-class EmptyCache:
-    async def get(self, url: str) -> None:
-        return None
-
-    async def put(self, *_: Any) -> None:
-        return None
-
-
-class NeverPaused:
-    async def is_paused(self, platform: Platform) -> bool:
-        return False
-
-    async def succeeded(self, platform: Platform) -> None:
-        return None
 
 
 class FakeSender:

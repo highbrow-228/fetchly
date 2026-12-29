@@ -1,7 +1,7 @@
 # Standard library imports
 import asyncio
 from datetime import UTC, datetime
-from typing import Any, Optional
+from typing import Any
 
 # Third-party imports
 import pytest
@@ -10,6 +10,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from structlog.testing import capture_logs
 
 # Local imports
+from fakes import NoLimits, OpenAccess
 from fetchly.gateway.intake import LinkIntake
 from fetchly.queue.models import Job
 from fetchly.telemetry import Metrics
@@ -23,11 +24,6 @@ class FakeBot:
         return True
 
 
-class OpenAccess:
-    async def allows(self, chat_id: int) -> bool:
-        return True
-
-
 class FakeQueue:
     def __init__(self) -> None:
         self.jobs: list[Job] = []
@@ -38,11 +34,6 @@ class FakeQueue:
 
 class FakeTracker:
     async def begin(self, chat_id: int, message_id: int, links: int) -> None:
-        return None
-
-
-class NoLimits:
-    async def exceeded(self, user_id: int, chat_id: int) -> Optional[str]:
         return None
 
 

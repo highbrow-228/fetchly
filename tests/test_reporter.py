@@ -8,6 +8,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from structlog.testing import capture_logs
 
 # Local imports
+from fakes import FakeChats
 from fetchly.domain.enums import Platform, Result
 from fetchly.queue.models import Job
 from fetchly.telemetry.metrics import Metrics
@@ -48,11 +49,6 @@ class FakeTracker:
             raise self._error
 
         return failed
-
-
-class FakeChats:
-    async def ensure(self, chat_id: int, chat_type: str) -> None:
-        return None
 
 
 class FakeDownloads:

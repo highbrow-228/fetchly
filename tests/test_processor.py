@@ -12,6 +12,7 @@ from aiogram.methods import SendVideo
 from structlog.testing import capture_logs
 
 # Local imports
+from fakes import FakeRedis, NeverPaused
 from fetchly.cache.models import CachedItem, CachedMedia
 from fetchly.config import Settings
 from fetchly.domain.enums import MediaKind, Platform, Result
@@ -32,19 +33,6 @@ from fetchly.worker.processor import JobProcessor
 from fetchly.worker.url_lock import UrlLock
 
 type RunProcess = Callable[[list[str], float], Awaitable[ProcessOutput]]
-
-
-class FakeLock:
-    async def acquire(self) -> bool:
-        return True
-
-    async def release(self) -> None:
-        return None
-
-
-class FakeRedis:
-    def lock(self, name: str, timeout: int, blocking_timeout: int) -> FakeLock:
-        return FakeLock()
 
 
 class EmptyCache:
@@ -76,14 +64,6 @@ class FilledCache(EmptyCache):
 
     async def forget(self, url: str) -> None:
         self._media = None
-
-
-class NeverPaused:
-    async def is_paused(self, platform: Platform) -> bool:
-        return False
-
-    async def succeeded(self, platform: Platform) -> None:
-        return None
 
 
 class FailingRegistry:
