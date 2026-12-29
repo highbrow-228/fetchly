@@ -283,11 +283,13 @@ class Settings(BaseSettings):
         ),
     )
     url_lock_ttl_seconds: int = Field(
-        default=900,
+        default=120,
         gt=0,
         description=(
-            "Seconds a link stays locked so that two workers do not download"
-            " it at once"
+            "Seconds the lock on a link lives without renewal; the lock"
+            " keeps two workers from downloading the link at once, a"
+            " running job renews it, so this is how long the link of a"
+            " killed worker stays taken"
         ),
     )
     url_lock_wait_seconds: int = Field(
