@@ -388,6 +388,52 @@ def test_spelling_of_a_link_does_not_change_its_canonical_form(
     assert _url(raw) == "https://x.com/some_user/status/1812345678901234567"
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "https://tiktok.com./@some.user/video/7412345678901234567",
+            "https://tiktok.com/@some.user/video/7412345678901234567",
+        ),
+        (
+            "https://WWW.TikTok.com./@some.user/video/7412345678901234567",
+            "https://tiktok.com/@some.user/video/7412345678901234567",
+        ),
+        ("https://vm.tiktok.com./ZMabc123", "https://vm.tiktok.com/ZMabc123"),
+        (
+            "https://www.instagram.com./p/DAbc_1-xYz/",
+            "https://instagram.com/p/DAbc_1-xYz",
+        ),
+        (
+            "https://x.com./some_user/status/1812345678901234567",
+            "https://x.com/some_user/status/1812345678901234567",
+        ),
+        (
+            "https://www.reddit.com./r/some_sub/comments/1abc2de/",
+            "https://reddit.com/r/some_sub/comments/1abc2de",
+        ),
+        ("https://redd.it./1abc2de", "https://redd.it/1abc2de"),
+        (
+            "https://www.facebook.com./watch/?v=1234567890123456",
+            "https://facebook.com/watch?v=1234567890123456",
+        ),
+        ("https://fb.watch./aBcD_12-xY/", "https://fb.watch/aBcD_12-xY"),
+        (
+            "https://www.youtube.com./watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ),
+        (
+            "https://youtu.be./dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ),
+    ],
+)
+def test_dot_after_the_host_does_not_change_the_canonical_form(
+    raw: str, expected: str
+) -> None:
+    assert _url(raw) == expected
+
+
 def test_facebook_page_keeps_only_the_post_parameters_in_fixed_order() -> None:
     raw = (
         "https://www.facebook.com/photo.php"
@@ -429,6 +475,9 @@ def test_facebook_page_keeps_only_the_post_parameters_in_fixed_order() -> None:
         "https://example.com/p/DAbc_1-xYz",
         "https://notx.com/some_user/status/1812345678901234567",
         "https://x.com.example.com/some_user/status/1812345678901234567",
+        "https://example.com./p/DAbc_1-xYz",
+        # A host of nothing but the dot
+        "https://./some_user/status/1812345678901234567",
         # Subdomains that serve something else
         "https://l.facebook.com/reel/1234567890123456",
         "https://help.instagram.com/p/DAbc_1-xYz",

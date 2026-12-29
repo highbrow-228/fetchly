@@ -19,7 +19,9 @@ def parse_link(raw: str) -> Optional[Link]:
         # An unclosed IPv6 bracket and the like
         return None
 
-    host = (parts.hostname or "").lower()
+    # "tiktok.com." is the same host, the link must not get a cache key
+    # of its own
+    host = (parts.hostname or "").lower().rstrip(".")
     profile = profile_for_host(host)
     if profile is None or parts.scheme not in ("http", "https"):
         return None

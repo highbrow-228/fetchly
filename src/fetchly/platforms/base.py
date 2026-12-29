@@ -37,7 +37,7 @@ class PlatformProfile:
         """The link of a post in the one form the cache and the locks know
         it by, or None if the link is not a post.
 
-        `host` is lower case, as it stood in the link.
+        `host` is lower case and without the trailing dot.
         """
         path = path.rstrip("/")
         host = host.removeprefix("www.")
