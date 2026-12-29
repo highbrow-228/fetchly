@@ -19,6 +19,7 @@ from fetchly.fallback import (
     add_helper_routes,
     build_helper,
 )
+from fetchly.materials.registry import build_parsers
 from fetchly.queue import JobQueue, MessageTracker
 from fetchly.ratelimit import PlatformPauser, SendLimiter
 from fetchly.redis_client import create_redis
@@ -66,6 +67,7 @@ async def run(settings: Settings) -> None:
         ),
         registry=build_registry(settings, workspace),
         helper=helper,
+        parsers=build_parsers(settings),
         workspace=workspace,
         sender=MediaSender(
             bot,

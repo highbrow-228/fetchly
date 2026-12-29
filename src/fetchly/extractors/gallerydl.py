@@ -11,7 +11,6 @@ from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.errors import (
     ExtractionError,
     ExtractionFailedError,
-    ExtractionTimeoutError,
     LoginRequiredError,
     MediaTooLargeError,
     MediaTooLongError,
@@ -30,7 +29,7 @@ from fetchly.extractors.options import (
 )
 from fetchly.extractors.probe import probe_video
 from fetchly.extractors.process import run_process
-from fetchly.extractors.slideshow import AUDIO_EXTENSIONS, build_slideshow
+from fetchly.extractors.slideshow import AUDIO_EXTENSIONS
 from fetchly.extractors.workspace import Workspace
 from fetchly.links import detect_platform
 from fetchly.links.enums import Platform
@@ -41,9 +40,6 @@ _EXIT_AUTH = 16
 # Only these extractor modules are loaded, so a post cannot hand the tool off
 # to another site
 _MODULES = "tiktok,instagram,twitter,reddit,facebook"
-# Longest one ffmpeg step of a slideshow may take
-# past it the photos are sent as they are
-_SLIDESHOW_TIMEOUT_SECONDS = 120
 
 
 class GalleryDlExtractor:
@@ -77,10 +73,9 @@ class GalleryDlExtractor:
 
             items = items[: self._options.max_items]
 
-            items = await self._with_sound(items, paths)
-
+            metadata = _metadata(paths[0])
             caption = build_caption(
-                platform, from_gallery_dl(platform, _metadata(paths[0]))
+                platform, from_gallery_dl(platform, metadata)
             )
             # gallery-dl has no uniform media id
             # the link itself identifies the post
@@ -93,6 +88,16 @@ class GalleryDlExtractor:
                 items=items,
                 workdir=workdir,
                 caption=caption,
+                sound=next(
+                    (
+                        path
+                        for path in paths
+                        if path.suffix.lower() in AUDIO_EXTENSIONS
+                    ),
+                    None,
+                ),
+                # TikTok puts a `story` block only into the post of a story
+                is_story="story" in metadata,
             )
         except BaseException:
             await self._workspace.discard(workdir)
@@ -128,8 +133,8 @@ class GalleryDlExtractor:
             return MediaItem(kind=MediaKind.PHOTO, path=path)
 
         if suffix not in VIDEO_EXTENSIONS:
-            # Not media to send, like the audio track of a slideshow
-            # _with_sound picks that one up
+            # Not media to send, like the sound track of a photo post
+            # that one goes into MediaResult.sound
             return None
 
         info = await probe_video(path, self._options.timeout_seconds)
@@ -146,40 +151,6 @@ class GalleryDlExtractor:
             height=info.height,
             duration=info.duration,
         )
-
-    async def _with_sound(
-        self, items: list[MediaItem], paths: list[Path]
-    ) -> list[MediaItem]:
-        """Photos that came with a sound track become one video; if that fails,
-        stay photos.
-        """
-        audio = next(
-            (
-                path
-                for path in paths
-                if path.suffix.lower() in AUDIO_EXTENSIONS
-            ),
-            None,
-        )
-        if audio is None or any(
-            item.kind is not MediaKind.PHOTO for item in items
-        ):
-            return items
-
-        try:
-            video = await build_slideshow(
-                [item.path for item in items],
-                audio,
-                max_seconds=self._options.max_duration_seconds,
-                timeout_seconds=min(
-                    self._options.timeout_seconds, _SLIDESHOW_TIMEOUT_SECONDS
-                ),
-            )
-        except (ExtractionTimeoutError, OSError):
-            # The photos are downloaded already, better them than nothing
-            return items
-
-        return [video] if video else items
 
     def _failure(self, output: ProcessOutput) -> ExtractionError:
         if "larger than allowed maximum" in output.text:

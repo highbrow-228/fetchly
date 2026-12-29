@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import time
+from collections.abc import Mapping
 from typing import Optional
 
 # Third-party imports
@@ -29,6 +30,9 @@ from fetchly.fallback.errors import (
     HelperLoggedOutError,
     HelperRefusedError,
 )
+from fetchly.materials.base import MaterialParser
+from fetchly.materials.classify import classify
+from fetchly.materials.enums import MaterialKind
 from fetchly.queue.models import Job
 from fetchly.ratelimit import PlatformPauser
 from fetchly.telemetry import Metrics
@@ -55,6 +59,7 @@ class JobProcessor:
         pauser: PlatformPauser,
         registry: ExtractorRegistry,
         helper: Optional[HelperChain],
+        parsers: Mapping[MaterialKind, MaterialParser],
         workspace: Workspace,
         sender: MediaSender,
         metrics: Metrics,
@@ -67,6 +72,7 @@ class JobProcessor:
         self._pauser = pauser
         self._registry = registry
         self._helper = helper
+        self._parsers = parsers
         self._workspace = workspace
         self._sender = sender
         self._metrics = metrics
@@ -128,12 +134,22 @@ class JobProcessor:
     async def _download_and_send(self, job: Job) -> Outcome:
         started = time.monotonic()
         media, own_failure = await self._download_or_ask(job)
-        elapsed = time.monotonic() - started
-        self._metrics.download_seconds.labels(
-            job.platform.value, media.extractor
-        ).observe(elapsed)
 
         try:
+            material = classify(job.url, media)
+            media = await self._parsers[material].parse(media)
+
+            # Building a video of the photos counts as download time
+            elapsed = time.monotonic() - started
+            self._metrics.download_seconds.labels(
+                job.platform.value, media.extractor
+            ).observe(elapsed)
+            log.info(
+                "material_parsed",
+                platform=job.platform.value,
+                material=material,
+            )
+
             size = media.size_bytes
 
             # The tools' own size limit does not see HLS and DASH streams

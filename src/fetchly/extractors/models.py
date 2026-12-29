@@ -49,6 +49,20 @@ class MediaResult(BaseModel, frozen=True):
             "Text sent under the media, as Telegram HTML; None = no caption"
         ),
     )
+    sound: Optional[Path] = Field(
+        default=None,
+        description=(
+            "Sound track that came with the photos of the post, not sent on"
+            " its own; None = the post has none"
+        ),
+    )
+    is_story: bool = Field(
+        default=False,
+        description=(
+            "The metadata of the tool says the post is a story; False also"
+            " when the tool cannot tell"
+        ),
+    )
 
     @property
     def size_bytes(self) -> int:

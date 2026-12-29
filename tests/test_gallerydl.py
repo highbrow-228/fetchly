@@ -2,14 +2,13 @@
 import asyncio
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 # Third-party imports
 import pytest
 
 # Local imports
 from fetchly.extractors.enums import MediaKind
-from fetchly.extractors.errors import ExtractionTimeoutError
 from fetchly.extractors.gallerydl import GalleryDlExtractor
 from fetchly.extractors.models import (
     ExtractorOptions,
@@ -19,6 +18,8 @@ from fetchly.extractors.models import (
 from fetchly.extractors.workspace import Workspace
 
 _POST = "https://www.tiktok.com/@user/photo/7412345678901234567"
+_STORY = {"story": {"ExpiredAt": "1798542578000", "IsOfficial": False}}
+_ORDINARY = {"desc": "Weekend in the mountains"}
 _PROBED = {
     ".jpg": {"streams": [{"width": 1080, "height": 1920}], "format": {}},
     ".mp3": {"streams": [], "format": {"duration": "12.0"}},
@@ -29,6 +30,10 @@ _PROBED = {
 }
 
 
+def _write_output(command: list[str]) -> None:
+    Path(command[-1]).write_bytes(b"video")
+
+
 class FakeTools:
     """Stands in for gallery-dl, ffprobe and ffmpeg; keeps their commands."""
 
@@ -36,12 +41,10 @@ class FakeTools:
         self,
         downloads: list[str],
         *,
-        ffmpeg_returncode: int = 0,
-        ffmpeg_error: Optional[Exception] = None,
+        metadata: Optional[dict[str, Any]] = None,
     ) -> None:
         self._downloads = downloads
-        self._ffmpeg_returncode = ffmpeg_returncode
-        self._ffmpeg_error = ffmpeg_error
+        self._metadata = metadata
         self.commands: list[list[str]] = []
 
     async def run_process(
@@ -54,28 +57,21 @@ class FakeTools:
                 stdout = json.dumps(_PROBED[Path(command[-1]).suffix])
                 return ProcessOutput(returncode=0, stdout=stdout, stderr="")
             case "ffmpeg":
-                return self._ffmpeg(command)
+                _write_output(command)
+                return ProcessOutput(returncode=0, stdout="", stderr="")
 
         workdir = Path(command[command.index("--directory") + 1])
         paths = [workdir / name for name in self._downloads]
         for path in paths:
             path.write_bytes(b"media")
+            if self._metadata is not None:
+                sidecar = path.with_name(f"{path.name}.json")
+                sidecar.write_text(json.dumps(self._metadata))
 
         return ProcessOutput(
             returncode=0,
             stdout="\n".join(str(path) for path in paths),
             stderr="",
-        )
-
-    def _ffmpeg(self, command: list[str]) -> ProcessOutput:
-        if self._ffmpeg_error is not None:
-            raise self._ffmpeg_error
-
-        if self._ffmpeg_returncode == 0:
-            Path(command[-1]).write_bytes(b"video")
-
-        return ProcessOutput(
-            returncode=self._ffmpeg_returncode, stdout="", stderr=""
         )
 
     def ffmpeg_runs(self) -> int:
@@ -121,30 +117,45 @@ def test_one_file_more_than_the_limit_is_asked_for_the_sound(
     assert command[command.index("--range") + 1] == "1-4"
 
 
-def test_photos_with_sound_become_one_video_of_every_photo(
+def test_photos_are_returned_as_photos_with_the_sound_beside_them(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # As many photos as the limit allows, the sound is the file past it
-    tools = FakeTools(["01.jpg", "02.jpg", "03.jpg", "sound.mp3"])
+    # A story, as its photos are the ones made into a video later
+    tools = FakeTools(
+        ["01.jpg", "02.jpg", "03.jpg", "sound.mp3"], metadata=_STORY
+    )
 
     result = _extract(monkeypatch, tmp_path, tools)
 
-    first_step = next(
-        command for command in tools.commands if command[0] == "ffmpeg"
-    )
-    shown = [
-        Path(first_step[index + 1]).name
-        for index, word in enumerate(first_step)
-        if word == "-i"
+    assert _sent(result) == [
+        (MediaKind.PHOTO, "01.jpg"),
+        (MediaKind.PHOTO, "02.jpg"),
+        (MediaKind.PHOTO, "03.jpg"),
     ]
-    # 12 s of sound is longer than one 9 s round of three photos
-    assert [(item.kind, item.duration) for item in result.items] == [
-        (MediaKind.VIDEO, 12)
-    ]
-    assert shown == ["01.jpg", "02.jpg", "03.jpg"]
+    assert result.sound == result.workdir / "sound.mp3"
+    assert tools.ffmpeg_runs() == 0
 
 
-def test_photos_over_the_limit_are_cut_and_stay_photos_without_sound(
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [(_STORY, True), (_ORDINARY, False), (None, False)],
+    ids=["story", "ordinary post", "no metadata"],
+)
+def test_post_is_a_story_only_when_its_metadata_has_the_story_block(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    metadata: Optional[dict[str, Any]],
+    expected: bool,
+) -> None:
+    tools = FakeTools(["01.jpg", "sound.mp3"], metadata=metadata)
+
+    result = _extract(monkeypatch, tmp_path, tools)
+
+    assert result.is_story is expected
+
+
+def test_photos_over_the_limit_are_cut_and_have_no_sound(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     tools = FakeTools(["01.jpg", "02.jpg", "03.jpg", "04.jpg"])
@@ -156,36 +167,10 @@ def test_photos_over_the_limit_are_cut_and_stay_photos_without_sound(
         (MediaKind.PHOTO, "02.jpg"),
         (MediaKind.PHOTO, "03.jpg"),
     ]
-    assert tools.ffmpeg_runs() == 0
+    assert result.sound is None
 
 
-@pytest.mark.parametrize(
-    "tools",
-    [
-        FakeTools(["01.jpg", "02.jpg", "sound.mp3"], ffmpeg_returncode=1),
-        FakeTools(
-            ["01.jpg", "02.jpg", "sound.mp3"],
-            ffmpeg_error=ExtractionTimeoutError("ffmpeg"),
-        ),
-        FakeTools(
-            ["01.jpg", "02.jpg", "sound.mp3"],
-            ffmpeg_error=FileNotFoundError("ffmpeg"),
-        ),
-    ],
-    ids=["ffmpeg fails", "ffmpeg times out", "ffmpeg is missing"],
-)
-def test_photos_are_sent_as_they_are_when_the_video_cannot_be_built(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tools: FakeTools
-) -> None:
-    result = _extract(monkeypatch, tmp_path, tools)
-
-    assert _sent(result) == [
-        (MediaKind.PHOTO, "01.jpg"),
-        (MediaKind.PHOTO, "02.jpg"),
-    ]
-
-
-def test_post_with_a_video_among_the_photos_is_left_untouched(
+def test_video_and_photo_of_one_post_are_returned_in_post_order(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     tools = FakeTools(["01.jpg", "02.mp4", "sound.mp3"])
@@ -196,4 +181,3 @@ def test_post_with_a_video_among_the_photos_is_left_untouched(
         (MediaKind.PHOTO, "01.jpg"),
         (MediaKind.VIDEO, "02.mp4"),
     ]
-    assert tools.ffmpeg_runs() == 0
