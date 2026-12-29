@@ -80,10 +80,11 @@ def _fail_to_start(
         "create_bot": lambda *_: SimpleNamespace(
             session=SimpleNamespace(close=closing("bot"))
         ),
-        "start_site": start,
     }
     for name, part in parts.items():
-        monkeypatch.setattr(f"fetchly.gateway.__main__.{name}", part)
+        monkeypatch.setattr(f"fetchly.resources.{name}", part)
+
+    monkeypatch.setattr("fetchly.gateway.__main__.start_site", start)
 
     settings = Settings(
         _env_file=None,

@@ -1,15 +1,8 @@
 # Standard library imports
 import asyncio
 import contextlib
-import signal
-import socket
-
-# Third-party imports
-from aiohttp import web
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # Local imports
-from fetchly.botapi import create_bot
 from fetchly.cache import FileIdCache
 from fetchly.config import Settings
 from fetchly.db import (
@@ -28,12 +21,11 @@ from fetchly.fallback import (
     build_helper,
 )
 from fetchly.materials.registry import build_parsers
-from fetchly.queue import JobQueue, MessageTracker
+from fetchly.queue import MessageTracker
 from fetchly.ratelimit import PlatformPauser, SendLimiter
-from fetchly.readiness import readiness_checks
-from fetchly.redis_client import create_redis
-from fetchly.telemetry import Metrics, setup_logging
-from fetchly.telemetry.server import add_telemetry_routes, start_site
+from fetchly.resources import open_resources
+from fetchly.telemetry import setup_logging
+from fetchly.telemetry.server import start_site
 from fetchly.worker.alerts import LoginAlert
 from fetchly.worker.consumer import Consumer
 from fetchly.worker.endpoints import add_job_routes
@@ -46,22 +38,10 @@ from fetchly.worker.url_lock import UrlLock
 
 
 async def run(settings: Settings) -> None:
-    # Whatever was opened is closed, in reverse order
-    # also when the start fails halfway or one close raises
     async with contextlib.AsyncExitStack() as stack:
-        redis = create_redis(settings)
-        stack.push_async_callback(redis.aclose)
-        engine = create_async_engine(
-            settings.postgres_url,
-            pool_pre_ping=True,
-            # A failed statement would print its values, links among them
-            hide_parameters=True,
-        )
-        stack.push_async_callback(engine.dispose)
-        sessions = async_sessionmaker(engine, expire_on_commit=False)
-        bot = create_bot(settings)
-        stack.push_async_callback(bot.session.close)
-        metrics = Metrics()
+        shared = await stack.enter_async_context(open_resources(settings))
+        redis, sessions, bot = shared.redis, shared.sessions, shared.bot
+        queue, metrics = shared.queue, shared.metrics
         downloads = DownloadRepository(sessions)
         events = JobEventRepository(sessions)
         workspace = Workspace(settings.shared_dir, settings.cookies_dir)
@@ -77,13 +57,6 @@ async def run(settings: Settings) -> None:
             api_hash=settings.telegram_api_hash.get_secret_value(),
         )
         stack.push_async_callback(helper_login.close)
-
-        queue = JobQueue(
-            redis,
-            consumer=socket.gethostname(),
-            claim_idle_ms=settings.job_claim_idle_seconds * 1000,
-            block_ms=settings.queue_block_seconds * 1000,
-        )
 
         processor = JobProcessor(
             cache=FileIdCache(
@@ -153,44 +126,26 @@ async def run(settings: Settings) -> None:
             events_keep_months=settings.job_events_retention_months,
         )
 
-        async def refresh_metrics() -> None:
-            metrics.queue_length.set(await queue.length())
-            metrics.dead_length.set(await queue.dead_length())
-
-        telemetry = web.Application()
-        add_telemetry_routes(
-            telemetry,
-            metrics,
-            refresh_metrics,
-            readiness_checks(redis, engine),
-        )
         add_helper_routes(
-            telemetry,
+            shared.telemetry,
             helper_login,
             helper,
             admin_token=settings.admin_token.get_secret_value(),
         )
         add_job_routes(
-            telemetry,
+            shared.telemetry,
             events,
             admin_token=settings.admin_token.get_secret_value(),
         )
 
-        stop = asyncio.Event()
-        loop = asyncio.get_running_loop()
-
-        for signum in (signal.SIGTERM, signal.SIGINT):
-            loop.add_signal_handler(signum, stop.set)
-
-        await queue.ensure_group()
-        site = await start_site(telemetry, settings.worker_metrics_port)
+        site = await start_site(shared.telemetry, settings.worker_metrics_port)
         stack.push_async_callback(site.cleanup)
 
         async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(maintenance.run(stop))
+            tasks.create_task(maintenance.run(shared.stop))
 
             for _ in range(settings.worker_concurrency):
-                tasks.create_task(consumer.run(stop))
+                tasks.create_task(consumer.run(shared.stop))
 
 
 def main() -> None:
