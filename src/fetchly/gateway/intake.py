@@ -5,7 +5,9 @@ import contextlib
 import structlog
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message, ReactionTypeEmoji, ReactionTypeUnion
+from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 # Local imports
 from fetchly.gateway.access import ChatAccess
@@ -18,6 +20,9 @@ from fetchly.ratelimit import IntakeLimiter
 from fetchly.telemetry import Metrics
 
 log = structlog.stdlib.get_logger(__name__)
+
+# The request may have reached Redis before the connection was lost
+_OUTCOME_UNKNOWN = (RedisConnectionError, RedisTimeoutError)
 
 
 class LinkIntake:
@@ -94,10 +99,13 @@ class LinkIntake:
             for link in links
         ]
 
+        counted = False
+
         try:
             await self._tracker.begin(
                 message.chat.id, message.message_id, len(jobs)
             )
+            counted = True
             await self._queue.enqueue_many(jobs)
         except RedisError as error:
             log.error(
@@ -106,7 +114,12 @@ class LinkIntake:
                 links=len(jobs),
                 error=type(error).__name__,
             )
-            await self._take_back(message)
+            # A connection lost while queuing does not say whether Redis
+            # ran the transaction, the jobs may be there and need the count
+            await self._take_back(
+                message,
+                forget=not (counted and isinstance(error, _OUTCOME_UNKNOWN)),
+            )
 
             return
 
@@ -119,12 +132,17 @@ class LinkIntake:
             )
             self._metrics.enqueued.labels(job.platform.value).inc()
 
-    async def _take_back(self, message: Message) -> None:
-        """Undo the promise made to the chat: no job will answer it."""
-        # Redis has just failed and may fail again
-        # the count then expires on its own
-        with contextlib.suppress(RedisError):
-            await self._tracker.forget(message.chat.id, message.message_id)
+    async def _take_back(self, message: Message, *, forget: bool) -> None:
+        """Undo the promise made to the chat.
+
+        With `forget` no job was queued for sure and the count of the
+        message goes too; without it the count is left to expire.
+        """
+        if forget:
+            # Redis has just failed and may fail again
+            # the count then expires on its own
+            with contextlib.suppress(RedisError):
+                await self._tracker.forget(message.chat.id, message.message_id)
 
         await self._react(message, [])
 

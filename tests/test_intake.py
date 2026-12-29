@@ -1,12 +1,15 @@
 # Standard library imports
 import asyncio
+from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Optional
 
 # Third-party imports
 import pytest
 from aiogram.types import Chat, Message, MessageEntity, User
 from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from structlog.testing import capture_logs
 
 # Local imports
@@ -73,16 +76,21 @@ def test_queued_link_is_logged_under_the_id_of_its_job() -> None:
 
 
 class Backend:
-    """The bot, the queue and the tracker; notes the calls in order."""
+    """The bot, the queue and the tracker; notes the calls in order.
 
-    def __init__(self, broken: tuple[str, ...] = ()) -> None:
-        self._broken = broken
+    `errors` says which call fails and with what.
+    """
+
+    def __init__(
+        self, errors: Optional[Mapping[str, RedisError]] = None
+    ) -> None:
+        self._errors = errors or {}
         self.calls: list[tuple[str, Any]] = []
 
     def _note(self, name: str, value: Any) -> None:
         self.calls.append((name, value))
-        if name in self._broken:
-            raise RedisConnectionError("Connection refused")
+        if name in self._errors:
+            raise self._errors[name]
 
     async def __call__(self, method: Any, *_: Any) -> bool:
         self._note("react", [item.emoji for item in method.reaction])
@@ -140,21 +148,62 @@ def test_links_of_a_message_are_queued_together_after_the_reaction() -> None:
 
 
 @pytest.mark.parametrize(
-    "broken",
-    [("begin",), ("enqueue",), ("enqueue", "forget")],
-    ids=["count", "queue", "queue and forget"],
+    ("errors", "forgotten", "logged"),
+    [
+        # The jobs were not sent yet, so none can be in the queue
+        (
+            {"begin": RedisConnectionError("Connection refused")},
+            [(-1001, 7)],
+            "ConnectionError",
+        ),
+        # Redis may have queued the jobs, they still need the count
+        (
+            {"enqueue": RedisConnectionError("Connection lost")},
+            [],
+            "ConnectionError",
+        ),
+        (
+            {"enqueue": RedisTimeoutError("Timeout reading")},
+            [],
+            "TimeoutError",
+        ),
+        # Redis answered with a refusal, so it queued nothing
+        (
+            {"enqueue": ResponseError("OOM command not allowed")},
+            [(-1001, 7)],
+            "ResponseError",
+        ),
+        (
+            {
+                "enqueue": ResponseError("OOM command not allowed"),
+                "forget": RedisConnectionError("Connection refused"),
+            },
+            [(-1001, 7)],
+            "ResponseError",
+        ),
+    ],
+    ids=[
+        "count",
+        "queue lost",
+        "queue timed out",
+        "queue refused",
+        "queue refused and forget",
+    ],
 )
 def test_message_that_could_not_be_queued_loses_its_reaction(
-    broken: tuple[str, ...],
+    errors: dict[str, RedisError],
+    forgotten: list[tuple[int, int]],
+    logged: str,
 ) -> None:
-    backend = Backend(broken)
+    backend = Backend(errors)
 
     with capture_logs() as logs:
         _take_two_links(backend)
 
     reactions = [value for name, value in backend.calls if name == "react"]
     assert reactions == [["👀"], []]
-    assert ("forget", (-1001, 7)) in backend.calls
+    forgets = [value for name, value in backend.calls if name == "forget"]
+    assert forgets == forgotten
     # Nothing is logged as queued
     assert logs == [
         {
@@ -162,6 +211,6 @@ def test_message_that_could_not_be_queued_loses_its_reaction(
             "log_level": "error",
             "chat_id": -1001,
             "links": 2,
-            "error": "ConnectionError",
+            "error": logged,
         }
     ]
