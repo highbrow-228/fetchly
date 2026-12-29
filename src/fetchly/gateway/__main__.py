@@ -1,5 +1,6 @@
 # Standard library imports
 import asyncio
+import contextlib
 import signal
 import socket
 
@@ -25,79 +26,92 @@ from fetchly.telemetry.server import add_telemetry_routes, start_site
 
 
 async def run(settings: Settings) -> None:
-    redis = create_redis(settings)
-    engine = create_async_engine(
-        settings.postgres_url,
-        pool_pre_ping=True,
-        # A failed statement would print its values, links among them
-        hide_parameters=True,
-    )
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    bot = create_bot(settings)
-    metrics = Metrics()
+    # Whatever was opened is closed, in reverse order
+    # also when the start fails halfway or one close raises
+    async with contextlib.AsyncExitStack() as stack:
+        redis = create_redis(settings)
+        stack.push_async_callback(redis.aclose)
+        engine = create_async_engine(
+            settings.postgres_url,
+            pool_pre_ping=True,
+            # A failed statement would print its values, links among them
+            hide_parameters=True,
+        )
+        stack.push_async_callback(engine.dispose)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        bot = create_bot(settings)
+        stack.push_async_callback(bot.session.close)
+        metrics = Metrics()
 
-    queue = JobQueue(
-        redis,
-        consumer=socket.gethostname(),
-        claim_idle_ms=settings.job_claim_idle_seconds * 1000,
-        block_ms=settings.queue_block_seconds * 1000,
-    )
-
-    intake = LinkIntake(
-        ChatAccess(
-            bot,
+        queue = JobQueue(
             redis,
-            allowed_chats=settings.allowed_chats,
-            trusted_users=settings.trusted_users,
-        ),
-        queue,
-        MessageTracker(redis, settings.job_state_ttl_seconds),
-        IntakeLimiter(
-            redis, settings.user_rate_per_minute, settings.chat_rate_per_minute
-        ),
-        metrics,
-        max_links=settings.max_links_per_message,
-    )
+            consumer=socket.gethostname(),
+            claim_idle_ms=settings.job_claim_idle_seconds * 1000,
+            block_ms=settings.queue_block_seconds * 1000,
+        )
 
-    dispatcher = build_dispatcher(
-        intake,
-        StatsCommand(
-            DownloadRepository(
-                sessions, partition_lock_id=settings.partition_lock_id
+        intake = LinkIntake(
+            ChatAccess(
+                bot,
+                redis,
+                allowed_chats=settings.allowed_chats,
+                trusted_users=settings.trusted_users,
             ),
             queue,
-        ),
-        MembershipTracker(ChatRepository(sessions)),
-        settings.owner_id,
-    )
+            MessageTracker(redis, settings.job_state_ttl_seconds),
+            IntakeLimiter(
+                redis,
+                settings.user_rate_per_minute,
+                settings.chat_rate_per_minute,
+            ),
+            metrics,
+            max_links=settings.max_links_per_message,
+        )
 
-    async def refresh_metrics() -> None:
-        metrics.queue_length.set(await queue.length())
-        metrics.dead_length.set(await queue.dead_length())
+        dispatcher = build_dispatcher(
+            intake,
+            StatsCommand(
+                DownloadRepository(
+                    sessions, partition_lock_id=settings.partition_lock_id
+                ),
+                queue,
+            ),
+            MembershipTracker(ChatRepository(sessions)),
+            settings.owner_id,
+        )
 
-    telemetry = web.Application()
-    add_telemetry_routes(telemetry, metrics, refresh_metrics)
+        async def refresh_metrics() -> None:
+            metrics.queue_length.set(await queue.length())
+            metrics.dead_length.set(await queue.dead_length())
 
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
+        telemetry = web.Application()
+        add_telemetry_routes(telemetry, metrics, refresh_metrics)
 
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(signum, stop.set)
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
 
-    await queue.ensure_group()
-    webhook_site = await start_site(
-        build_webhook_app(
-            dispatcher,
-            bot,
-            secret=settings.webhook_secret.get_secret_value(),
-            path=settings.webhook_path,
-            shutdown_wait_seconds=settings.gateway_shutdown_wait_seconds,
-        ),
-        settings.gateway_port,
-    )
-    telemetry_site = await start_site(telemetry, settings.gateway_metrics_port)
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(signum, stop.set)
 
-    try:
+        await queue.ensure_group()
+        telemetry_site = await start_site(
+            telemetry, settings.gateway_metrics_port
+        )
+        stack.push_async_callback(telemetry_site.cleanup)
+        # Opened last, so closed first
+        # the updates in progress still have Redis and the bot
+        webhook_site = await start_site(
+            build_webhook_app(
+                dispatcher,
+                bot,
+                secret=settings.webhook_secret.get_secret_value(),
+                path=settings.webhook_path,
+                shutdown_wait_seconds=settings.gateway_shutdown_wait_seconds,
+            ),
+            settings.gateway_port,
+        )
+        stack.push_async_callback(webhook_site.cleanup)
+
         await leave_cloud_api(settings.bot_token.get_secret_value(), redis)
 
         await register_webhook(
@@ -108,12 +122,6 @@ async def run(settings: Settings) -> None:
         )
 
         await stop.wait()
-    finally:
-        await webhook_site.cleanup()
-        await telemetry_site.cleanup()
-        await bot.session.close()
-        await redis.aclose()
-        await engine.dispose()
 
 
 def main() -> None:

@@ -1,5 +1,6 @@
 # Standard library imports
 import asyncio
+import contextlib
 import signal
 import socket
 
@@ -40,136 +41,137 @@ from fetchly.worker.sender import MediaSender
 
 
 async def run(settings: Settings) -> None:
-    redis = create_redis(settings)
-    engine = create_async_engine(
-        settings.postgres_url,
-        pool_pre_ping=True,
-        # A failed statement would print its values, links among them
-        hide_parameters=True,
-    )
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    bot = create_bot(settings)
-    metrics = Metrics()
-    downloads = DownloadRepository(
-        sessions, partition_lock_id=settings.partition_lock_id
-    )
-    events = JobEventRepository(
-        sessions, partition_lock_id=settings.partition_lock_id
-    )
-    workspace = Workspace(settings.shared_dir, settings.cookies_dir)
+    # Whatever was opened is closed, in reverse order
+    # also when the start fails halfway or one close raises
+    async with contextlib.AsyncExitStack() as stack:
+        redis = create_redis(settings)
+        stack.push_async_callback(redis.aclose)
+        engine = create_async_engine(
+            settings.postgres_url,
+            pool_pre_ping=True,
+            # A failed statement would print its values, links among them
+            hide_parameters=True,
+        )
+        stack.push_async_callback(engine.dispose)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        bot = create_bot(settings)
+        stack.push_async_callback(bot.session.close)
+        metrics = Metrics()
+        downloads = DownloadRepository(
+            sessions, partition_lock_id=settings.partition_lock_id
+        )
+        events = JobEventRepository(
+            sessions, partition_lock_id=settings.partition_lock_id
+        )
+        workspace = Workspace(settings.shared_dir, settings.cookies_dir)
 
-    helper_sessions = HelperSessionStore(
-        redis, settings.helper_session.get_secret_value()
-    )
-    helper = build_helper(settings, redis, workspace, helper_sessions)
-    helper_login = HelperLoginService(
-        helper_sessions,
-        api_id=settings.telegram_api_id,
-        api_hash=settings.telegram_api_hash.get_secret_value(),
-    )
+        helper_sessions = HelperSessionStore(
+            redis, settings.helper_session.get_secret_value()
+        )
+        helper = build_helper(settings, redis, workspace, helper_sessions)
+        stack.push_async_callback(helper.close)
+        helper_login = HelperLoginService(
+            helper_sessions,
+            api_id=settings.telegram_api_id,
+            api_hash=settings.telegram_api_hash.get_secret_value(),
+        )
+        stack.push_async_callback(helper_login.close)
 
-    queue = JobQueue(
-        redis,
-        consumer=socket.gethostname(),
-        claim_idle_ms=settings.job_claim_idle_seconds * 1000,
-        block_ms=settings.queue_block_seconds * 1000,
-    )
-
-    processor = JobProcessor(
-        redis=redis,
-        cache=FileIdCache(
-            redis, MediaRepository(sessions), settings.cache_ttl_seconds
-        ),
-        pauser=PlatformPauser(
-            redis, settings.pause_base_seconds, settings.pause_max_seconds
-        ),
-        registry=build_registry(settings, workspace),
-        helper=helper,
-        parsers=build_parsers(settings),
-        workspace=workspace,
-        sender=MediaSender(
-            bot,
-            SendLimiter(
-                redis,
-                settings.send_rate_per_chat_per_minute,
-                settings.send_rate_global_per_second,
-            ),
+        queue = JobQueue(
             redis,
-            progress_ttl_seconds=settings.job_state_ttl_seconds,
-        ),
-        metrics=metrics,
-        max_bytes=settings.max_file_size_bytes,
-        lock_ttl_seconds=settings.url_lock_ttl_seconds,
-        lock_wait_seconds=settings.url_lock_wait_seconds,
-    )
+            consumer=socket.gethostname(),
+            claim_idle_ms=settings.job_claim_idle_seconds * 1000,
+            block_ms=settings.queue_block_seconds * 1000,
+        )
 
-    reporter = Reporter(
-        bot=bot,
-        tracker=MessageTracker(redis, settings.job_state_ttl_seconds),
-        chats=ChatRepository(sessions),
-        downloads=downloads,
-        metrics=metrics,
-        login_alert=LoginAlert(bot, redis, settings.owner_id),
-    )
+        processor = JobProcessor(
+            redis=redis,
+            cache=FileIdCache(
+                redis, MediaRepository(sessions), settings.cache_ttl_seconds
+            ),
+            pauser=PlatformPauser(
+                redis, settings.pause_base_seconds, settings.pause_max_seconds
+            ),
+            registry=build_registry(settings, workspace),
+            helper=helper,
+            parsers=build_parsers(settings),
+            workspace=workspace,
+            sender=MediaSender(
+                bot,
+                SendLimiter(
+                    redis,
+                    settings.send_rate_per_chat_per_minute,
+                    settings.send_rate_global_per_second,
+                ),
+                redis,
+                progress_ttl_seconds=settings.job_state_ttl_seconds,
+            ),
+            metrics=metrics,
+            max_bytes=settings.max_file_size_bytes,
+            lock_ttl_seconds=settings.url_lock_ttl_seconds,
+            lock_wait_seconds=settings.url_lock_wait_seconds,
+        )
 
-    consumer = Consumer(
-        queue,
-        processor,
-        reporter,
-        events,
-        max_attempts=settings.job_max_attempts,
-        heartbeat_seconds=settings.job_heartbeat_seconds,
-        idle_seconds=settings.queue_block_seconds,
-    )
+        reporter = Reporter(
+            bot=bot,
+            tracker=MessageTracker(redis, settings.job_state_ttl_seconds),
+            chats=ChatRepository(sessions),
+            downloads=downloads,
+            metrics=metrics,
+            login_alert=LoginAlert(bot, redis, settings.owner_id),
+        )
 
-    maintenance = Maintenance(
-        downloads,
-        events,
-        workspace,
-        interval_seconds=settings.maintenance_interval_seconds,
-        stale_seconds=settings.workdir_stale_seconds,
-    )
+        consumer = Consumer(
+            queue,
+            processor,
+            reporter,
+            events,
+            max_attempts=settings.job_max_attempts,
+            heartbeat_seconds=settings.job_heartbeat_seconds,
+            idle_seconds=settings.queue_block_seconds,
+        )
 
-    async def refresh_metrics() -> None:
-        metrics.queue_length.set(await queue.length())
-        metrics.dead_length.set(await queue.dead_length())
+        maintenance = Maintenance(
+            downloads,
+            events,
+            workspace,
+            interval_seconds=settings.maintenance_interval_seconds,
+            stale_seconds=settings.workdir_stale_seconds,
+        )
 
-    telemetry = web.Application()
-    add_telemetry_routes(telemetry, metrics, refresh_metrics)
-    add_helper_routes(
-        telemetry,
-        helper_login,
-        helper,
-        admin_token=settings.admin_token.get_secret_value(),
-    )
-    add_job_routes(
-        telemetry,
-        events,
-        admin_token=settings.admin_token.get_secret_value(),
-    )
+        async def refresh_metrics() -> None:
+            metrics.queue_length.set(await queue.length())
+            metrics.dead_length.set(await queue.dead_length())
 
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
+        telemetry = web.Application()
+        add_telemetry_routes(telemetry, metrics, refresh_metrics)
+        add_helper_routes(
+            telemetry,
+            helper_login,
+            helper,
+            admin_token=settings.admin_token.get_secret_value(),
+        )
+        add_job_routes(
+            telemetry,
+            events,
+            admin_token=settings.admin_token.get_secret_value(),
+        )
 
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(signum, stop.set)
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
 
-    await queue.ensure_group()
-    site = await start_site(telemetry, settings.worker_metrics_port)
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(signum, stop.set)
 
-    try:
+        await queue.ensure_group()
+        site = await start_site(telemetry, settings.worker_metrics_port)
+        stack.push_async_callback(site.cleanup)
+
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(maintenance.run(stop))
 
             for _ in range(settings.worker_concurrency):
                 tasks.create_task(consumer.run(stop))
-    finally:
-        await site.cleanup()
-        await helper_login.close()
-        await helper.close()
-        await bot.session.close()
-        await redis.aclose()
-        await engine.dispose()
 
 
 def main() -> None:

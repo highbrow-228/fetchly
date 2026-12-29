@@ -32,6 +32,12 @@ def add_telemetry_routes(
 async def start_site(app: web.Application, port: int) -> web.AppRunner:
     runner = web.AppRunner(app)
     await runner.setup()
-    await web.TCPSite(runner, host="0.0.0.0", port=port).start()
+
+    try:
+        await web.TCPSite(runner, host="0.0.0.0", port=port).start()
+    except BaseException:
+        # A taken port, the caller never gets the runner to clean up
+        await runner.cleanup()
+        raise
 
     return runner
