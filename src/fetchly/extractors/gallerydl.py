@@ -15,30 +15,21 @@ from fetchly.extractors.errors import (
     LoginRequiredError,
     MediaTooLargeError,
     MediaTooLongError,
-    NoMediaError,
 )
 from fetchly.extractors.models import (
-    ExtractorOptions,
     MediaItem,
     MediaResult,
     ProcessOutput,
 )
 from fetchly.extractors.options import failure
 from fetchly.extractors.probe import probe_video
-from fetchly.extractors.process import run_process
-from fetchly.extractors.workspace import Workspace
+from fetchly.extractors.tool import ToolExtractor
 from fetchly.links import detect_platform
 from fetchly.platforms.registry import PROFILES
 
 
-class GalleryDlExtractor:
+class GalleryDlExtractor(ToolExtractor):
     name = "gallery-dl"
-
-    def __init__(
-        self, options: ExtractorOptions, workspace: Workspace
-    ) -> None:
-        self._options = options
-        self._workspace = workspace
 
     def supports(self, url: str) -> bool:
         platform = detect_platform(url)
@@ -48,63 +39,47 @@ class GalleryDlExtractor:
             and PROFILES[platform].gallery_dl_module is not None
         )
 
-    async def extract(self, url: str) -> MediaResult:
-        platform = detect_platform(url)
-        if platform is None:
-            raise NoMediaError(self.name)
+    async def _read(
+        self,
+        url: str,
+        platform: Platform,
+        workdir: Path,
+        output: ProcessOutput,
+    ) -> MediaResult:
+        paths = _downloaded(output)
+        items = [item for path in paths if (item := await self._item(path))]
+        if not items:
+            raise self._failure(output)
 
-        workdir = await self._workspace.create()
+        items = items[: self._options.max_items]
 
-        try:
-            command = await self._command(url, platform, workdir)
-            output = await run_process(
-                command,
-                self._options.timeout_seconds,
-                tool=self.name,
-            )
-            paths = _downloaded(output)
-            items = [
-                item for path in paths if (item := await self._item(path))
-            ]
-            if not items:
-                raise self._failure(output)
+        metadata = _metadata(paths[0])
+        caption = build_caption(platform, from_gallery_dl(platform, metadata))
+        # gallery-dl has no uniform media id
+        # the link itself identifies the post
+        media_id = url_digest(url)[:32]
 
-            items = items[: self._options.max_items]
-
-            metadata = _metadata(paths[0])
-            caption = build_caption(
-                platform, from_gallery_dl(platform, metadata)
-            )
-            # gallery-dl has no uniform media id
-            # the link itself identifies the post
-            media_id = url_digest(url)[:32]
-
-            return MediaResult(
-                platform=platform,
-                media_id=media_id,
-                extractor=self.name,
-                items=items,
-                workdir=workdir,
-                caption=caption,
-                sound=next(
-                    (
-                        path
-                        for path in paths
-                        if path.suffix.lower()
-                        in extractors_settings.audio_extensions
-                    ),
-                    None,
+        return MediaResult(
+            platform=platform,
+            media_id=media_id,
+            extractor=self.name,
+            items=items,
+            workdir=workdir,
+            caption=caption,
+            sound=next(
+                (
+                    path
+                    for path in paths
+                    if path.suffix.lower()
+                    in extractors_settings.audio_extensions
                 ),
-                # TikTok puts a `story` block only into the post of a story
-                is_story="story" in metadata,
-            )
-        except BaseException:
-            await self._workspace.discard(workdir)
-            raise
+                None,
+            ),
+            # TikTok puts a `story` block only into the post of a story
+            is_story="story" in metadata,
+        )
 
-    async def _command(
-        self, url: str, platform: Platform, workdir: Path
-    ) -> list[str]:
+    def _arguments(self, workdir: Path) -> list[str]:
         options = self._options
         # Only these are loaded, so a post cannot hand the tool off to
         # another site
@@ -114,7 +89,7 @@ class GalleryDlExtractor:
             if profile.gallery_dl_module
         )
 
-        command = [
+        return [
             sys.executable, "-m", "gallery_dl",
             "--config-ignore",
             "--option",
@@ -125,15 +100,6 @@ class GalleryDlExtractor:
             "--filesize-max", str(options.max_bytes),
             "--write-metadata",
         ]  # fmt: skip
-
-        proxy = options.proxies.get(platform)
-        if proxy is not None and proxy.get_secret_value():
-            command += ["--proxy", proxy.get_secret_value()]
-
-        if cookies := await self._workspace.cookies(platform, workdir):
-            command += ["--cookies", str(cookies)]
-
-        return [*command, "--", url]
 
     async def _item(self, path: Path) -> Optional[MediaItem]:
         suffix = path.suffix.lower()

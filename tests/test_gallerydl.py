@@ -81,7 +81,7 @@ class FakeTools:
 def _extract(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tools: FakeTools
 ) -> MediaResult:
-    for module in ("gallerydl", "slideshow", "probe"):
+    for module in ("tool", "slideshow", "probe"):
         monkeypatch.setattr(
             f"fetchly.extractors.{module}.run_process", tools.run_process
         )

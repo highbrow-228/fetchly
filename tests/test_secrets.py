@@ -80,7 +80,7 @@ def _tool_command(
             returncode=1, stdout="", stderr="error: connection reset by peer"
         )
 
-    monkeypatch.setattr(f"{extractor.__module__}.run_process", run_process)
+    monkeypatch.setattr("fetchly.extractors.tool.run_process", run_process)
     workspace = Workspace(tmp_path / "work", tmp_path / "cookies")
 
     with pytest.raises(ExtractionError):

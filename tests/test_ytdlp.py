@@ -39,7 +39,7 @@ def _extractor(
 
         return ProcessOutput(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr("fetchly.extractors.ytdlp.run_process", run_process)
+    monkeypatch.setattr("fetchly.extractors.tool.run_process", run_process)
     options = ExtractorOptions(
         timeout_seconds=30,
         max_bytes=50_000_000,

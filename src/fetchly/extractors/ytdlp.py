@@ -14,55 +14,19 @@ from fetchly.extractors.errors import (
     NoMediaError,
 )
 from fetchly.extractors.models import (
-    ExtractorOptions,
     MediaItem,
     MediaResult,
     ProcessOutput,
 )
 from fetchly.extractors.options import failure
-from fetchly.extractors.process import run_process
-from fetchly.extractors.workspace import Workspace
-from fetchly.links import detect_platform
+from fetchly.extractors.tool import ToolExtractor
 from fetchly.platforms.registry import PROFILES
 
 
-class YtDlpExtractor:
+class YtDlpExtractor(ToolExtractor):
     name = "yt-dlp"
 
-    def __init__(
-        self, options: ExtractorOptions, workspace: Workspace
-    ) -> None:
-        self._options = options
-        self._workspace = workspace
-
-    def supports(self, url: str) -> bool:
-        return detect_platform(url) is not None
-
-    async def extract(self, url: str) -> MediaResult:
-        platform = detect_platform(url)
-        if platform is None:
-            raise NoMediaError(self.name)
-
-        workdir = await self._workspace.create()
-
-        try:
-            command = await self._command(url, platform, workdir)
-            output = await run_process(
-                command,
-                self._options.timeout_seconds,
-                tool=self.name,
-            )
-            entries = _read_meta(workdir / extractors_settings.ytdlp_meta_file)
-            self._check(output, entries)
-
-            return self._result(platform, entries, workdir)
-        except BaseException:
-            await self._workspace.discard(workdir)
-            raise
-
-    async def _command(
-        self, url: str, platform: Platform, workdir: Path
-    ) -> list[str]:
+    def _arguments(self, workdir: Path) -> list[str]:
         options = self._options
         # Without "generic", so a post cannot hand the tool off to another
         # site
@@ -72,7 +36,7 @@ class YtDlpExtractor:
             for name in profile.ytdlp_extractors
         )
 
-        command = [
+        return [
             sys.executable, "-m", "yt_dlp",
             "--ignore-config", "--no-warnings", "--no-progress",
             "--use-extractors", extractors,
@@ -88,14 +52,17 @@ class YtDlpExtractor:
             str(workdir / extractors_settings.ytdlp_meta_file),
         ]  # fmt: skip
 
-        proxy = options.proxies.get(platform)
-        if proxy is not None and proxy.get_secret_value():
-            command += ["--proxy", proxy.get_secret_value()]
+    async def _read(
+        self,
+        url: str,
+        platform: Platform,
+        workdir: Path,
+        output: ProcessOutput,
+    ) -> MediaResult:
+        entries = _read_meta(workdir / extractors_settings.ytdlp_meta_file)
+        self._check(output, entries)
 
-        if cookies := await self._workspace.cookies(platform, workdir):
-            command += ["--cookies", str(cookies)]
-
-        return [*command, "--", url]
+        return self._result(platform, entries, workdir)
 
     def _check(
         self, output: ProcessOutput, entries: list[dict[str, Any]]

@@ -45,20 +45,19 @@ def test_timeout_without_a_tool_names_the_executable() -> None:
 
 
 @pytest.mark.parametrize(
-    ("module", "extractor_class", "tool"),
+    ("extractor_class", "tool"),
     [
-        ("ytdlp", YtDlpExtractor, "yt-dlp"),
-        ("gallerydl", GalleryDlExtractor, "gallery-dl"),
+        (YtDlpExtractor, "yt-dlp"),
+        (GalleryDlExtractor, "gallery-dl"),
     ],
 )
 def test_timeout_of_an_extractor_names_its_tool(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    module: str,
     extractor_class: type[Union[YtDlpExtractor, GalleryDlExtractor]],
     tool: str,
 ) -> None:
-    monkeypatch.setattr(f"fetchly.extractors.{module}.run_process", _timed_out)
+    monkeypatch.setattr("fetchly.extractors.tool.run_process", _timed_out)
     options = ExtractorOptions(
         timeout_seconds=30,
         max_bytes=50_000_000,
