@@ -4,6 +4,7 @@ from typing import Any, Optional
 
 # Third-party imports
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 from structlog.testing import capture_logs
 
 # Local imports
@@ -16,7 +17,8 @@ from fetchly.worker.reporter import Reporter
 
 
 class FakeBot:
-    def __init__(self) -> None:
+    def __init__(self, error: Optional[Exception] = None) -> None:
+        self._error = error
         # chat, text and the message the text replies to
         self.replies: list[tuple[int, str, int]] = []
 
@@ -28,15 +30,24 @@ class FakeBot:
     async def send_message(
         self, chat_id: int, text: str, **options: Any
     ) -> None:
+        if self._error:
+            raise self._error
+
         self.replies.append(
             (chat_id, text, options["reply_parameters"].message_id)
         )
 
 
 class FakeTracker:
+    def __init__(self, error: Optional[Exception] = None) -> None:
+        self._error = error
+
     async def finish(
         self, chat_id: int, message_id: int, *, failed: bool
     ) -> Optional[bool]:
+        if self._error:
+            raise self._error
+
         return failed
 
 
@@ -46,31 +57,50 @@ class FakeChats:
 
 
 class FakeDownloads:
-    def __init__(self) -> None:
+    def __init__(self, error: Optional[Exception] = None) -> None:
+        self._error = error
         self.rows: list[dict[str, Any]] = []
 
     async def record(self, **row: Any) -> None:
+        if self._error:
+            raise self._error
+
         self.rows.append(row)
 
 
 class FakeLoginAlert:
+    def __init__(self, error: Optional[Exception] = None) -> None:
+        self._error = error
+        self.refusals: list[Platform] = []
+
     async def refused(self, platform: Platform) -> None:
-        return None
+        if self._error:
+            raise self._error
+
+        self.refusals.append(platform)
 
     async def succeeded(self, platform: Platform) -> None:
         return None
 
 
-def _report(outcome: Outcome) -> tuple[FakeBot, FakeDownloads]:
+def _report(
+    outcome: Outcome,
+    *,
+    bot: Optional[FakeBot] = None,
+    tracker: Optional[FakeTracker] = None,
+    downloads: Optional[FakeDownloads] = None,
+    login_alert: Optional[FakeLoginAlert] = None,
+) -> tuple[FakeBot, FakeDownloads]:
     """The chat and the downloads table after a job ended with the outcome."""
-    bot, downloads = FakeBot(), FakeDownloads()
+    bot = bot or FakeBot()
+    downloads = downloads or FakeDownloads()
     reporter = Reporter(
         bot=bot,
-        tracker=FakeTracker(),
+        tracker=tracker or FakeTracker(),
         chats=FakeChats(),
         downloads=downloads,
         metrics=Metrics(),
-        login_alert=FakeLoginAlert(),
+        login_alert=login_alert or FakeLoginAlert(),
     )
     job = Job(
         chat_id=-1001,
@@ -215,3 +245,114 @@ def test_link_quoted_by_the_helper_is_not_logged() -> None:
 
     assert [entry["event"] for entry in logs] == ["job_finished"]
     assert link not in str(logs)
+
+
+def test_redis_failure_on_the_reaction_does_not_cancel_the_rest() -> None:
+    login_alert = FakeLoginAlert()
+
+    bot, downloads = _report(
+        Outcome(result=Result.LOGIN_REQUIRED),
+        tracker=FakeTracker(RedisConnectionError("Connection refused")),
+        login_alert=login_alert,
+    )
+
+    assert bot.replies == [
+        (-1001, "Не вийшло: цей допис видно лише після входу в акаунт.", 7)
+    ]
+    assert login_alert.refusals == [Platform.TIKTOK]
+    assert [(row["job_id"], row["result"]) for row in downloads.rows] == [
+        ("job-1", "login_required")
+    ]
+
+
+def test_unexpected_failure_of_the_reply_does_not_cancel_the_rest() -> None:
+    login_alert = FakeLoginAlert()
+
+    _, downloads = _report(
+        Outcome(result=Result.LOGIN_REQUIRED),
+        bot=FakeBot(RuntimeError("Session is closed")),
+        login_alert=login_alert,
+    )
+
+    assert login_alert.refusals == [Platform.TIKTOK]
+    assert [(row["job_id"], row["result"]) for row in downloads.rows] == [
+        ("job-1", "login_required")
+    ]
+
+
+def test_unexpected_failure_of_the_login_alert_keeps_the_record() -> None:
+    _, downloads = _report(
+        Outcome(result=Result.LOGIN_REQUIRED),
+        login_alert=FakeLoginAlert(RuntimeError("Session is closed")),
+    )
+
+    assert [(row["job_id"], row["result"]) for row in downloads.rows] == [
+        ("job-1", "login_required")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("broken", "step", "error"),
+    [
+        (
+            {"tracker": FakeTracker(RedisConnectionError("secret"))},
+            "reaction",
+            "ConnectionError",
+        ),
+        (
+            {"bot": FakeBot(RuntimeError("secret"))},
+            "explanation",
+            "RuntimeError",
+        ),
+        (
+            {"login_alert": FakeLoginAlert(RuntimeError("secret"))},
+            "login_alert",
+            "RuntimeError",
+        ),
+    ],
+    ids=["reaction", "explanation", "login alert"],
+)
+def test_failed_step_is_logged_by_name_without_the_error_text(
+    broken: dict[str, Any], step: str, error: str
+) -> None:
+    with capture_logs() as logs:
+        _report(Outcome(result=Result.LOGIN_REQUIRED), **broken)
+
+    # Exact fields, so the text of the error is in none of them
+    assert [entry for entry in logs if entry["event"] != "job_finished"] == [
+        {
+            "event": "report_step_failed",
+            "log_level": "error",
+            "step": step,
+            "error": error,
+        }
+    ]
+
+
+def test_redis_failure_of_the_login_alert_is_logged_as_its_own_event() -> None:
+    with capture_logs() as logs:
+        _, downloads = _report(
+            Outcome(result=Result.LOGIN_REQUIRED),
+            login_alert=FakeLoginAlert(RedisConnectionError("refused")),
+        )
+
+    assert [
+        (entry["event"], entry.get("platform"))
+        for entry in logs
+        if entry["event"] != "job_finished"
+    ] == [("login_alert_failed", "tiktok")]
+    assert [row["job_id"] for row in downloads.rows] == ["job-1"]
+
+
+def test_failure_of_the_record_is_logged_as_its_own_event() -> None:
+    with capture_logs() as logs:
+        _report(
+            Outcome(result=Result.LOGIN_REQUIRED),
+            downloads=FakeDownloads(OSError("refused")),
+        )
+
+    assert [
+        (entry["event"], entry.get("chat_id"))
+        for entry in logs
+        if entry["event"] != "job_finished"
+    ] == [("download_record_failed", -1001)]

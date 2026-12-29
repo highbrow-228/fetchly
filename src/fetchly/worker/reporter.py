@@ -1,5 +1,6 @@
 # Standard library imports
 import contextlib
+from collections.abc import Awaitable
 
 # Third-party imports
 import structlog
@@ -62,10 +63,23 @@ class Reporter:
             duration_ms=outcome.duration_ms,
             size_bytes=outcome.size_bytes,
         )
-        await self._react(job, failed=outcome.result != Result.OK)
-        await self._explain(job, outcome)
-        await self._watch_login(job, outcome)
+        # The job is acknowledged already, nothing runs these steps again
+        # each one is tried whatever happened to the others
+        await self._step(
+            "reaction", self._react(job, failed=outcome.result != Result.OK)
+        )
+        await self._step("explanation", self._explain(job, outcome))
+        await self._step("login_alert", self._watch_login(job, outcome))
         await self._persist(job, outcome)
+
+    async def _step(self, name: str, work: Awaitable[None]) -> None:
+        try:
+            await work
+        except Exception as error:
+            # Only the type is logged, messages may contain the link
+            log.error(
+                "report_step_failed", step=name, error=type(error).__name__
+            )
 
     async def _react(self, job: Job, *, failed: bool) -> None:
         any_failed = await self._tracker.finish(
