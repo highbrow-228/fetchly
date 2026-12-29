@@ -63,7 +63,9 @@ webhook на локальному сервері. Після `logOut` Telegram �
 | `make up`      | зібрати образи і запустити все                 |
 | `make down`    | зупинити (томи лишаються)                      |
 | `make logs`    | логи всіх сервісів                             |
-| `make lint`    | `black --check`, `ruff check`, `mypy` (потрібен [uv](https://docs.astral.sh/uv/)) |
+| `make lint`    | `isort --check-only`, `black --check`, `ruff check`, `mypy` (потрібен [uv](https://docs.astral.sh/uv/)) |
+| `make format`  | `isort` і `black` для `src` і `tests`          |
+| `make test`    | юніт-тести                                     |
 
 ### Команди бота
 
@@ -223,8 +225,9 @@ PROXY_TIKTOK=http://proxy.example:3128
 
 ```sh
 uv sync
-make lint
-uv run pytest
+make format   # isort і black для src і tests
+make lint     # isort, black, ruff, mypy
+make test     # юніт-тести, без Docker
 ```
 
 Те саме GitHub Actions запускає на кожен pull request і на кожен push у `main`:

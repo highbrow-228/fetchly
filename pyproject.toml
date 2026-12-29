@@ -46,7 +46,6 @@ src_paths = ["src"]
 import_heading_stdlib = "Standard library imports"
 import_heading_thirdparty = "Third-party imports"
 import_heading_firstparty = "Local imports"
-lines_after_imports = 2
 
 [tool.ruff]
 line-length = 79
