@@ -14,7 +14,8 @@ concurrency:
 jobs:
   name-the-images:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Longer than the wait for the images below
+    timeout-minutes: 40
     permissions:
       packages: write
     steps:
@@ -26,6 +27,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Give the images of the commit the version tag
+        env:
+          # The tag may come before the release workflow has built the commit
+          # that build takes about 5 minutes
+          IMAGES_WAIT_SECONDS: 1800
         run: |
           set -eu
           # GHCR takes lower case only
@@ -39,17 +44,24 @@ jobs:
                   --format '{{.Manifest.Digest}}' 2>"$problem"
           }
 
+          deadline=$((SECONDS + IMAGES_WAIT_SECONDS))
+
           # Both are checked before either is tagged
           # a version never names images of two different commits
           for name in fetchly-app fetchly-bot-api; do
               # Only a commit of main whose checks passed has images
-              if ! wanted=$(digest "$prefix$name:$built"); then
-                  cat "$problem" >&2
-                  echo "::error::$name:$built is not published." \
-                      "Wait for the release workflow of this commit," \
-                      "then run this job again"
-                  exit 1
-              fi
+              until wanted=$(digest "$prefix$name:$built"); do
+                  if [ "$SECONDS" -ge "$deadline" ]; then
+                      cat "$problem" >&2
+                      echo "::error::$name:$built is not published after" \
+                          "${IMAGES_WAIT_SECONDS}s. See whether the checks" \
+                          "and the release workflow of this commit passed," \
+                          "then run this job again"
+                      exit 1
+                  fi
+                  echo "waiting for $name:$built"
+                  sleep 30
+              done
               # A host that runs the version must not get other code
               # under the same name after a tag was moved
               if found=$(digest "$prefix$name:$version"); then

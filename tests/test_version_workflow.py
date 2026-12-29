@@ -6,6 +6,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from typing import Optional
 
 # Third-party imports
 import pytest
@@ -33,6 +34,12 @@ from pathlib import Path
 folder = Path(__file__).parent
 registry = json.loads((folder / "registry.json").read_text())
 unavailable = json.loads((folder / "unavailable.json").read_text())
+# Images still being built: ref to the second they appear and the digest
+late = json.loads((folder / "late.json").read_text())
+waited = int((folder / "waited").read_text())
+registry |= {{
+    ref: digest for ref, (second, digest) in late.items() if waited >= second
+}}
 
 match sys.argv[1:]:
     case ["buildx", "imagetools", "inspect", ref, "--format", _]:
@@ -49,6 +56,12 @@ match sys.argv[1:]:
     case other:
         sys.exit(f"unexpected docker command: {{other}}")
 """
+
+# A bash function that moves the clock of the step instead of waiting
+_FAKE_SLEEP = """() {
+    SECONDS=$((SECONDS + $1))
+    echo "$(($(cat "$CLOCK") + $1))" >"$CLOCK"
+}"""
 
 # Stands in for gh, the releases of GitHub are a JSON file
 _FAKE_GH = """\
@@ -125,10 +138,16 @@ def _nested(text: str, header: str) -> str:
     return textwrap.dedent("\n".join(nested))
 
 
+def _declared(job: str) -> dict[str, str]:
+    """Variables that the workflow hands over to the steps of the job."""
+    return dict(re.findall(r"^ *([A-Z_]+): (.+)$", _block(job), re.M))
+
+
 def _push_tag(
     folder: Path,
     registry: dict[str, str],
     unavailable: tuple[str, ...] = (),
+    late: Optional[dict[str, tuple[int, str]]] = None,
 ) -> tuple[int, dict[str, str]]:
     """Exit code of the step for v1.2.0 and the registry after it."""
     docker = folder / "docker"
@@ -136,12 +155,18 @@ def _push_tag(
     docker.chmod(0o755)
     (folder / "registry.json").write_text(json.dumps(registry))
     (folder / "unavailable.json").write_text(json.dumps(unavailable))
+    (folder / "late.json").write_text(json.dumps(late or {}))
+    (folder / "waited").write_text("0")
 
     # GitHub runs a step the same way
     step = subprocess.run(
         ["bash", "-e", "-c", _block("name-the-images:", "run: |")],
         env={
+            **_declared("name-the-images:"),
             "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}",
+            # Bash takes a function from the environment under this name
+            "BASH_FUNC_sleep%%": _FAKE_SLEEP,
+            "CLOCK": str(folder / "waited"),
             "GITHUB_REPOSITORY_OWNER": "Example-Owner",
             "GITHUB_SHA": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
             "GITHUB_REF_NAME": "v1.2.0",
@@ -174,16 +199,11 @@ def _publish(
     if create_fails:
         (folder / "create-fails").touch()
 
-    # gh gets a token only if the workflow hands it over
-    declared = dict(
-        re.findall(
-            r"^ *([A-Z_]+): (.+)$", _block("publish-the-release:"), re.M
-        )
-    )
     step = subprocess.run(
         ["bash", "-e", "-c", _block("publish-the-release:", "run: |")],
         env={
-            **declared,
+            # gh gets a token only if the workflow hands it over
+            **_declared("publish-the-release:"),
             "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}",
             "GITHUB_REPOSITORY": "Example-Owner/fetchly",
             "GITHUB_REF_NAME": "v1.2.0",
@@ -228,19 +248,67 @@ def test_version_names_both_images_of_the_commit(
 
 
 @pytest.mark.parametrize(
-    "published",
+    ("app_second", "bot_api_second"),
     [
-        pytest.param({f"{_BOT_API}:sha-1a2b3c4": "sha256:b"}, id="no app"),
-        pytest.param({f"{_APP}:sha-1a2b3c4": "sha256:a"}, id="no bot-api"),
+        pytest.param(300, 0, id="app is late"),
+        pytest.param(0, 300, id="bot-api is late"),
+        pytest.param(900, 1500, id="both are late"),
     ],
 )
-def test_nothing_is_tagged_when_an_image_of_the_commit_is_missing(
-    tmp_path: Path, published: dict[str, str]
+def test_version_names_the_images_that_appear_during_the_wait(
+    tmp_path: Path, app_second: int, bot_api_second: int
 ) -> None:
-    code, registry = _push_tag(tmp_path, published)
+    code, registry = _push_tag(
+        tmp_path,
+        {},
+        late={
+            f"{_APP}:sha-1a2b3c4": (app_second, "sha256:app-new"),
+            f"{_BOT_API}:sha-1a2b3c4": (bot_api_second, "sha256:bot-api-new"),
+        },
+    )
+
+    assert code == 0
+    assert registry == {
+        "ghcr.io/example-owner/fetchly-app:sha-1a2b3c4": "sha256:app-new",
+        "ghcr.io/example-owner/fetchly-app:v1.2.0": "sha256:app-new",
+        "ghcr.io/example-owner/fetchly-bot-api:sha-1a2b3c4": (
+            "sha256:bot-api-new"
+        ),
+        "ghcr.io/example-owner/fetchly-bot-api:v1.2.0": "sha256:bot-api-new",
+    }
+
+
+@pytest.mark.parametrize(
+    ("published", "late"),
+    [
+        pytest.param({f"{_BOT_API}:sha-1a2b3c4": "sha256:b"}, {}, id="no app"),
+        pytest.param({f"{_APP}:sha-1a2b3c4": "sha256:a"}, {}, id="no bot-api"),
+        # The second image does not get a wait of its own
+        pytest.param(
+            {},
+            {f"{_APP}:sha-1a2b3c4": (1200, "sha256:a")},
+            id="late app, no bot-api",
+        ),
+    ],
+)
+def test_nothing_is_tagged_when_an_image_of_the_commit_never_appears(
+    tmp_path: Path,
+    published: dict[str, str],
+    late: dict[str, tuple[int, str]],
+) -> None:
+    code, registry = _push_tag(tmp_path, published, late=late)
 
     assert code != 0
     assert registry == published
+    assert (tmp_path / "waited").read_text().strip() == "1800"
+
+
+def test_job_outlives_the_wait_for_the_images() -> None:
+    job = _block("name-the-images:")
+    [minutes] = re.findall(r"^timeout-minutes: (\d+)$", job, re.M)
+
+    # The wait of 1800 s takes 30 of them
+    assert int(minutes) > 30
 
 
 @pytest.mark.parametrize("image", [_APP, _BOT_API])

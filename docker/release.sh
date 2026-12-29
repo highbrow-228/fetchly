@@ -100,6 +100,40 @@ wait_until_ready() {
     done
 }
 
+seconds() {
+    value=$(setting "$1" "$2")
+    case $value in
+        "" | *[!0-9]*)
+            echo "$1 is not a whole number: $value" >&2
+            exit 2
+            ;;
+    esac
+    # The shell would read 08 as an octal number
+    value=$(printf '%s' "$value" | sed 's/^0*//')
+    echo "${value:-0}"
+}
+
+wait_until_published() {
+    deadline=$(($(date +%s) + image_limit))
+    told=no
+    # The version workflow names the two images one after the other
+    for image in "$app" "${IMAGE_PREFIX}fetchly-bot-api:${IMAGE_TAG}"; do
+        until problem=$(docker manifest inspect "$image" 2>&1 >/dev/null); do
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+                echo "$image is not published after ${image_limit}s" >&2
+                echo "$problem" >&2
+                return 1
+            fi
+            if [ "$told" = no ]; then
+                echo "not there yet, GitHub may still be building it"
+                echo "Ctrl-C is safe, nothing has changed here"
+                told=yes
+            fi
+            sleep 15
+        done
+    done
+}
+
 restart() {
     # A plain `up` would bring a scaled worker back to one replica
     # stopped replicas count too
@@ -129,16 +163,9 @@ if [ -z "$tag" ]; then
     exit 2
 fi
 
-limit=$(setting DEPLOY_READY_WAIT_SECONDS 300)
-case $limit in
-    "" | *[!0-9]*)
-        echo "DEPLOY_READY_WAIT_SECONDS is not a whole number: $limit" >&2
-        exit 2
-        ;;
-esac
-# The shell would read 08 as an octal number
-limit=$(printf '%s' "$limit" | sed 's/^0*//')
-limit=${limit:-0}
+limit=$(seconds DEPLOY_READY_WAIT_SECONDS 300)
+# GitHub builds both platforms of a commit in about 5 minutes
+image_limit=$(seconds DEPLOY_IMAGE_WAIT_SECONDS 1800)
 
 export IMAGE_TAG="$tag"
 export IMAGE_PREFIX="${IMAGE_PREFIX:-}"
@@ -147,6 +174,11 @@ app="${IMAGE_PREFIX}fetchly-app:${IMAGE_TAG}"
 running=$(docker compose ps -q gateway | head -n 1)
 if [ -n "$running" ]; then
     previous=$(docker inspect --format '{{.Config.Image}}' "$running")
+fi
+
+if [ "$mode" = release ]; then
+    begin "wait for $app to be published"
+    wait_until_published
 fi
 
 begin "pull $app"
