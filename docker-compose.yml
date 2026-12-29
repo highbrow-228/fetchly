@@ -10,8 +10,10 @@ x-logging: &logging
     max-size: 10m
     max-file: "5"
 
+# `make up` builds and runs fetchly-app:latest, as both variables are empty
+# `make deploy` sets them to run an image published by the release workflow
 x-app: &app
-  image: fetchly-app
+  image: ${IMAGE_PREFIX:-}fetchly-app:${IMAGE_TAG:-latest}
   logging: *logging
   build:
     context: .
@@ -75,7 +77,7 @@ services:
     restart: unless-stopped
 
   bot-api:
-    image: fetchly-bot-api
+    image: ${IMAGE_PREFIX:-}fetchly-bot-api:${IMAGE_TAG:-latest}
     logging: *logging
     build:
       context: docker/bot-api
