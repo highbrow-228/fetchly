@@ -6,26 +6,26 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "aiogram>=3.13",
+    "aiogram>=3.34.0",
     "alembic>=1.13",
     "asyncpg>=0.29",
-    "gallery-dl>=1.27",
-    "prometheus-client>=0.20",
-    "pydantic-settings>=2.4",
-    "redis>=5.0",
-    "sqlalchemy[asyncio]>=2.0.30",
+    "gallery-dl>=1.32.23",
+    "prometheus-client>=0.27.0",
+    "pydantic-settings>=2.16.4",
+    "redis>=8.2.1",
+    "sqlalchemy[asyncio]>=2.1.10",
     "structlog>=24.1",
     "telethon>=1.36,<2",
-    "yt-dlp[default]>=2025.1.1",
+    "yt-dlp[default]>=2026.12.12",
 ]
 
 [dependency-groups]
 dev = [
     "black>=24.8",
     "isort>=5.13",
-    "mypy>=1.11",
+    "mypy>=2.5.0",
     "pytest>=8.3",
-    "ruff>=0.6",
+    "ruff>=0.17.8",
 ]
 
 [build-system]
