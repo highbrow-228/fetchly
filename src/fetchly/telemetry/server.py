@@ -8,7 +8,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 # Local imports
 from fetchly.telemetry.metrics import Metrics
 
-BeforeScrape = Callable[[], Awaitable[None]]
+type BeforeScrape = Callable[[], Awaitable[None]]
 
 
 def add_telemetry_routes(

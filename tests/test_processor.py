@@ -28,7 +28,7 @@ from fetchly.telemetry.metrics import Metrics
 from fetchly.worker.models import Outcome, Outgoing
 from fetchly.worker.processor import JobProcessor
 
-RunProcess = Callable[[list[str], float], Awaitable[ProcessOutput]]
+type RunProcess = Callable[[list[str], float], Awaitable[ProcessOutput]]
 
 
 class FakeLock:
