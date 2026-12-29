@@ -1,0 +1,163 @@
+#!/bin/sh
+# Runs a published version of the stack on this host
+#
+#   docker/release.sh deploy <tag>     back up, migrate, restart, wait
+#   docker/release.sh rollback <tag>   restart on an earlier image, no more
+#
+# The images are <IMAGE_PREFIX>fetchly-app:<tag> and
+# <IMAGE_PREFIX>fetchly-bot-api:<tag>
+# Migrations are never rolled back
+# every migration must work with the code of the version before it
+set -eu
+
+mode=${1:-}
+tag=${2:-}
+step=""
+previous=""
+changed=no
+dump=""
+
+setting() {
+    # The environment wins over .env, as in compose
+    value=$(printenv "$1" || true)
+    if [ -z "$value" ] && [ -f .env ]; then
+        value=$(sed -n "s/^$1=//p" .env | tail -n 1 | sed "s/^[\"']//; s/[\"']\$//")
+    fi
+    echo "${value:-$2}"
+}
+
+begin() {
+    step=$1
+    echo "==> $step"
+}
+
+report() {
+    code=$?
+    # A wrong call has said what is wrong already
+    if [ "$code" -eq 0 ] || [ -z "$step" ]; then
+        return
+    fi
+    echo "FAILED at: $step" >&2
+    if [ "$changed" = no ]; then
+        echo "Nothing was changed, the services run as before" >&2
+    elif [ "$mode" = deploy ] && [ -n "$previous" ]; then
+        # fetchly-app or fetchly-app:latest is the image built by make up
+        name=${previous##*/}
+        case $name in
+            *:*) old_tag=${name##*:} ;;
+            *) old_tag=latest ;;
+        esac
+        echo "Roll back with: make rollback TAG=$old_tag IMAGE_PREFIX=${previous%fetchly-app*}" >&2
+        echo "The database stays migrated; $dump holds it as it was" >&2
+    fi
+}
+trap report EXIT
+
+ready() {
+    # Asked from inside: the worker port is published on a range of host ports
+    docker exec "$1" /app/.venv/bin/python -c \
+        "import urllib.request as r; r.urlopen('http://127.0.0.1:$2/readyz', timeout=5)" \
+        >/dev/null 2>&1
+}
+
+wait_until_ready() {
+    waited=0
+    limit=$(setting DEPLOY_READY_WAIT_SECONDS 300)
+    gateway_port=$(setting GATEWAY_METRICS_PORT 19090)
+    worker_port=$(setting WORKER_METRICS_PORT 19091)
+
+    while :; do
+        pending=""
+        for id in $(docker compose ps -q gateway); do
+            ready "$id" "$gateway_port" || pending="$pending gateway"
+        done
+        for id in $(docker compose ps -q worker); do
+            ready "$id" "$worker_port" || pending="$pending worker"
+        done
+        [ -z "$pending" ] && return 0
+
+        if [ "$waited" -ge "$limit" ]; then
+            echo "not ready after ${limit}s:$pending" >&2
+            return 1
+        fi
+        sleep 5
+        waited=$((waited + 5))
+    done
+}
+
+restart() {
+    # A plain `up` would bring a scaled worker back to one replica
+    workers=$(docker compose ps -q worker | wc -l)
+    [ "$workers" -ge 1 ] || workers=1
+    docker compose up -d --no-build --remove-orphans --scale "worker=$workers"
+}
+
+case $mode in
+    deploy | rollback) ;;
+    *)
+        echo "usage: $0 deploy|rollback <tag>" >&2
+        exit 2
+        ;;
+esac
+if [ -z "$tag" ]; then
+    echo "TAG is not set: make $mode TAG=sha-..." >&2
+    exit 2
+fi
+
+export IMAGE_TAG="$tag"
+export IMAGE_PREFIX="${IMAGE_PREFIX:-}"
+app="${IMAGE_PREFIX}fetchly-app:${IMAGE_TAG}"
+
+running=$(docker compose ps -q gateway | head -n 1)
+if [ -n "$running" ]; then
+    previous=$(docker inspect --format '{{.Config.Image}}' "$running")
+fi
+
+begin "pull $app"
+if [ "$mode" = rollback ] && docker image inspect "$app" >/dev/null 2>&1; then
+    echo "already on this host"
+else
+    docker compose pull gateway bot-api
+fi
+
+if [ "$mode" = deploy ]; then
+    begin "compare SHARED_DIR with the image"
+    wanted=$(setting SHARED_DIR /var/lib/fetchly/shared)
+    baked=$(docker image inspect --format '{{ index .Config.Labels "fetchly.shared-dir" }}' "$app")
+    if [ "$baked" != "$wanted" ]; then
+        echo "SHARED_DIR is $wanted here, the image was built for '$baked'" >&2
+        echo "Build the images for this path (make up) or remove SHARED_DIR from .env" >&2
+        exit 1
+    fi
+
+    begin "dump the database"
+    mkdir -p backups
+    dump="backups/fetchly-$(date -u +%Y%m%dT%H%M%SZ)-before-$tag.dump"
+    # The variables are those of the container, hence the single quotes
+    # shellcheck disable=SC2016
+    docker compose exec -T postgres \
+        sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' >"$dump"
+    if ! [ -s "$dump" ]; then
+        echo "$dump is empty" >&2
+        exit 1
+    fi
+    # A dump cut short does not list, one without tables has no data lines
+    if ! docker compose exec -T postgres pg_restore --list <"$dump" | grep -q "TABLE DATA"; then
+        echo "$dump holds no table data" >&2
+        exit 1
+    fi
+    echo "$dump, $(wc -c <"$dump") bytes"
+
+    begin "apply the migrations"
+    changed=yes
+    docker compose run --rm migrate
+fi
+
+begin "restart the services"
+changed=yes
+restart
+
+begin "wait for /readyz"
+wait_until_ready
+
+echo "==> $mode of $tag is done"

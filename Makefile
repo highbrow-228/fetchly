@@ -1,6 +1,8 @@
 COMPOSE := docker compose
+# Where the release workflow publishes the images
+IMAGE_PREFIX ?= ghcr.io/highbrow-228/
 
-.PHONY: up down logs lint format test
+.PHONY: up down logs lint format test deploy rollback
 
 up:
 	$(COMPOSE) up -d --build
@@ -23,3 +25,9 @@ format:
 
 test:
 	uv run pytest
+
+deploy:
+	IMAGE_PREFIX=$(IMAGE_PREFIX) sh docker/release.sh deploy $(TAG)
+
+rollback:
+	IMAGE_PREFIX=$(IMAGE_PREFIX) sh docker/release.sh rollback $(TAG)

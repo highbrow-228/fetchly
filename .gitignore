@@ -231,3 +231,5 @@ cookies/*
 # Chats and scratch scripts, may contain keys
 temp/
 .ocr/
+# Database dumps made by make deploy
+backups/

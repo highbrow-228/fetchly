@@ -15,6 +15,8 @@ RUN apt-get update \
 # media there and the Bot API server (another user) reads it
 # A fresh named volume inherits these permissions from the image
 ARG SHARED_DIR
+# Read by docker/release.sh: a host with another path cannot run this image
+LABEL fetchly.shared-dir="${SHARED_DIR}"
 RUN useradd --uid 10001 --create-home fetchly \
  && mkdir -p /app "${SHARED_DIR}" \
  && chown fetchly:fetchly /app \
