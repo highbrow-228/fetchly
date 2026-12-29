@@ -7,10 +7,6 @@ from sqlalchemy import insert, select
 # Local imports
 from fetchly.db.engine import SessionFactory
 from fetchly.db.models import JobEventRecord
-from fetchly.db.partitions import (
-    drop_month_partitions,
-    ensure_month_partitions,
-)
 from fetchly.db.tables import JobEvent
 from fetchly.domain.models import LogEvent
 
@@ -20,11 +16,8 @@ class JobEventRepository:
     happened to a link.
     """
 
-    def __init__(
-        self, sessions: SessionFactory, *, partition_lock_id: int
-    ) -> None:
+    def __init__(self, sessions: SessionFactory) -> None:
         self._sessions = sessions
-        self._partition_lock_id = partition_lock_id
 
     async def record(
         self,
@@ -113,20 +106,3 @@ class JobEventRepository:
             )
             for row in reversed(rows)
         ]
-
-    async def ensure_partitions(self) -> None:
-        """Create partitions for the current and the next month if missing."""
-        await ensure_month_partitions(
-            self._sessions, "job_events", lock_id=self._partition_lock_id
-        )
-
-    async def drop_old_partitions(self, keep_months: int) -> list[str]:
-        """Delete the rows of the months before the current one and the
-        `keep_months` before it. Returns the partitions dropped.
-        """
-        return await drop_month_partitions(
-            self._sessions,
-            "job_events",
-            keep_months=keep_months,
-            lock_id=self._partition_lock_id,
-        )

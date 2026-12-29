@@ -18,6 +18,7 @@ from fetchly.db import (
     JobEventRepository,
     MediaRepository,
 )
+from fetchly.db.partitions import MonthlyPartitions
 from fetchly.extractors.registry import build_registry
 from fetchly.extractors.workspace import Workspace
 from fetchly.fallback import (
@@ -59,12 +60,8 @@ async def run(settings: Settings) -> None:
         bot = create_bot(settings)
         stack.push_async_callback(bot.session.close)
         metrics = Metrics()
-        downloads = DownloadRepository(
-            sessions, partition_lock_id=settings.partition_lock_id
-        )
-        events = JobEventRepository(
-            sessions, partition_lock_id=settings.partition_lock_id
-        )
+        downloads = DownloadRepository(sessions)
+        events = JobEventRepository(sessions)
         workspace = Workspace(settings.shared_dir, settings.cookies_dir)
 
         helper_sessions = HelperSessionStore(
@@ -134,8 +131,12 @@ async def run(settings: Settings) -> None:
         )
 
         maintenance = Maintenance(
-            downloads,
-            events,
+            MonthlyPartitions(
+                sessions, "downloads", lock_id=settings.partition_lock_id
+            ),
+            MonthlyPartitions(
+                sessions, "job_events", lock_id=settings.partition_lock_id
+            ),
             workspace,
             interval_seconds=settings.maintenance_interval_seconds,
             stale_seconds=settings.workdir_stale_seconds,

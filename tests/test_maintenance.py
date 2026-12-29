@@ -12,7 +12,7 @@ from structlog.testing import capture_logs
 
 # Local imports
 from fetchly.config import Settings
-from fetchly.db import DownloadRepository, JobEventRepository
+from fetchly.db.partitions import MonthlyPartitions
 from fetchly.worker.maintenance import Maintenance
 
 
@@ -58,8 +58,8 @@ def test_partitions_of_both_tables_are_created_over_the_new_year(
     async def one_round() -> None:
         stop = asyncio.Event()
         maintenance = Maintenance(
-            DownloadRepository(sessions, partition_lock_id=1),
-            JobEventRepository(sessions, partition_lock_id=1),
+            MonthlyPartitions(sessions, "downloads", lock_id=1),
+            MonthlyPartitions(sessions, "job_events", lock_id=1),
             StoppingWorkspace(stop),
             interval_seconds=3600,
             stale_seconds=900,
@@ -118,8 +118,8 @@ def test_failed_step_is_logged_and_the_others_still_run(
         stop = asyncio.Event()
         workspace = StoppingWorkspace(stop)
         maintenance = Maintenance(
-            DownloadRepository(sessions["downloads"], partition_lock_id=1),
-            JobEventRepository(sessions["job_events"], partition_lock_id=1),
+            MonthlyPartitions(sessions["downloads"], "downloads", lock_id=1),
+            MonthlyPartitions(sessions["job_events"], "job_events", lock_id=1),
             workspace,
             interval_seconds=3600,
             stale_seconds=900,
@@ -189,8 +189,8 @@ def _run_one_round(
     async def one_round() -> None:
         stop = asyncio.Event()
         maintenance = Maintenance(
-            DownloadRepository(sessions, partition_lock_id=1),
-            JobEventRepository(sessions, partition_lock_id=1),
+            MonthlyPartitions(sessions, "downloads", lock_id=1),
+            MonthlyPartitions(sessions, "job_events", lock_id=1),
             StoppingWorkspace(stop),
             interval_seconds=3600,
             stale_seconds=900,

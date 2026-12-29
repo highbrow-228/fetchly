@@ -2,13 +2,12 @@
 import asyncio
 import contextlib
 from collections.abc import Awaitable
-from typing import Union
 
 # Third-party imports
 import structlog
 
 # Local imports
-from fetchly.db import DownloadRepository, JobEventRepository
+from fetchly.db.partitions import MonthlyPartitions
 from fetchly.extractors.workspace import Workspace
 
 log = structlog.stdlib.get_logger(__name__)
@@ -17,8 +16,8 @@ log = structlog.stdlib.get_logger(__name__)
 class Maintenance:
     def __init__(
         self,
-        downloads: DownloadRepository,
-        events: JobEventRepository,
+        downloads: MonthlyPartitions,
+        events: MonthlyPartitions,
         workspace: Workspace,
         *,
         interval_seconds: int,
@@ -38,12 +37,8 @@ class Maintenance:
         while not stop.is_set():
             # The next round is hours away
             # one failed step must not cost the others theirs
-            await self._step(
-                "download_partitions", self._downloads.ensure_partitions()
-            )
-            await self._step(
-                "event_partitions", self._events.ensure_partitions()
-            )
+            await self._step("download_partitions", self._downloads.ensure())
+            await self._step("event_partitions", self._events.ensure())
             await self._step(
                 "workdirs", self._workspace.purge_stale(self._stale)
             )
@@ -61,14 +56,14 @@ class Maintenance:
 
     async def _expire(
         self,
-        table: Union[DownloadRepository, JobEventRepository],
+        partitions: MonthlyPartitions,
         keep_months: int,
     ) -> None:
         # 0 keeps everything
         if keep_months == 0:
             return
 
-        if dropped := await table.drop_old_partitions(keep_months):
+        if dropped := await partitions.drop_old(keep_months):
             log.info("partitions_dropped", partitions=dropped)
 
     async def _step(self, name: str, work: Awaitable[None]) -> None:

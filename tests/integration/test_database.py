@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 # Local imports
 from fetchly.db import DownloadRepository, JobEventRepository
-from fetchly.db.partitions import partition_ddl
+from fetchly.db.partitions import MonthlyPartitions, partition_ddl
 from fetchly.db.tables import Base
 from fetchly.domain.enums import Result
 from fetchly.domain.models import LogEvent
@@ -65,14 +65,14 @@ def test_partitions_of_this_and_the_next_month_are_created_once(
 
     async def scenario() -> list[str]:
         engine = make_engine()
-        downloads = DownloadRepository(
-            async_sessionmaker(engine), partition_lock_id=1
+        partitions = MonthlyPartitions(
+            async_sessionmaker(engine), "downloads", lock_id=1
         )
 
         try:
-            await downloads.ensure_partitions()
+            await partitions.ensure()
             # A second worker does the same right after
-            await downloads.ensure_partitions()
+            await partitions.ensure()
 
             async with engine.connect() as connection:
                 rows = await connection.execute(text(_partitions("downloads")))
@@ -94,12 +94,11 @@ def test_download_is_stored_in_the_partition_of_its_month_and_counted(
 
     async def scenario() -> tuple[int, list[tuple[str, int, int, int]]]:
         engine = make_engine()
-        downloads = DownloadRepository(
-            async_sessionmaker(engine), partition_lock_id=1
-        )
+        sessions = async_sessionmaker(engine)
+        downloads = DownloadRepository(sessions)
 
         try:
-            await downloads.ensure_partitions()
+            await MonthlyPartitions(sessions, "downloads", lock_id=1).ensure()
 
             for result, cached in ((Result.OK, True), (Result.FAILED, False)):
                 await downloads.record(
@@ -138,12 +137,11 @@ def test_job_events_are_found_by_a_part_of_the_link(
 
     async def scenario() -> list[tuple[str, str, dict[str, object]]]:
         engine = make_engine()
-        events = JobEventRepository(
-            async_sessionmaker(engine), partition_lock_id=1
-        )
+        sessions = async_sessionmaker(engine)
+        events = JobEventRepository(sessions)
 
         try:
-            await events.ensure_partitions()
+            await MonthlyPartitions(sessions, "job_events", lock_id=1).ensure()
             await events.record(
                 job_id="job-1",
                 attempt=1,
@@ -197,12 +195,12 @@ def test_old_partitions_are_dropped_and_the_kept_months_stay(
 
     async def scenario() -> tuple[list[str], list[str], int]:
         engine = make_engine()
-        events = JobEventRepository(
-            async_sessionmaker(engine), partition_lock_id=1
+        partitions = MonthlyPartitions(
+            async_sessionmaker(engine), "job_events", lock_id=1
         )
 
         try:
-            await events.ensure_partitions()
+            await partitions.ensure()
 
             async with engine.begin() as connection:
                 for month in (last_month, before_that):
@@ -221,7 +219,7 @@ def test_old_partitions_are_dropped_and_the_kept_months_stay(
                     {"at": datetime.combine(before_that, time(), UTC)},
                 )
 
-            dropped = await events.drop_old_partitions(keep_months=1)
+            dropped = await partitions.drop_old(keep_months=1)
 
             async with engine.connect() as connection:
                 rows = await connection.execute(
@@ -233,7 +231,7 @@ def test_old_partitions_are_dropped_and_the_kept_months_stay(
                 )
 
             # The next round has nothing left to drop
-            assert await events.drop_old_partitions(keep_months=1) == []
+            assert await partitions.drop_old(keep_months=1) == []
 
             return dropped, left, int(old_rows or 0)
         finally:

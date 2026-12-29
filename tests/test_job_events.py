@@ -72,7 +72,7 @@ class NoSessions:
 @pytest.fixture
 def repository() -> Iterator[JobEventRepository]:
     sessions = SqliteSessions()
-    yield JobEventRepository(sessions, partition_lock_id=1)
+    yield JobEventRepository(sessions)
     sessions.close()
 
 
@@ -187,6 +187,6 @@ def test_only_events_matching_every_filter_are_found(
 
 
 def test_attempt_without_events_does_not_touch_the_database() -> None:
-    repository = JobEventRepository(NoSessions(), partition_lock_id=1)
+    repository = JobEventRepository(NoSessions())
 
     asyncio.run(_record(repository, []))

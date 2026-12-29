@@ -72,9 +72,7 @@ async def run(settings: Settings) -> None:
         dispatcher = build_dispatcher(
             intake,
             StatsCommand(
-                DownloadRepository(
-                    sessions, partition_lock_id=settings.partition_lock_id
-                ),
+                DownloadRepository(sessions),
                 queue,
             ),
             MembershipTracker(ChatRepository(sessions)),
