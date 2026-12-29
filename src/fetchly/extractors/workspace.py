@@ -70,8 +70,14 @@ class Workspace:
 
         # Not glob: the prefix comes from the settings and is literal text
         for workdir in self._root.iterdir():
-            if (
-                workdir.name.startswith(extractors_settings.workdir_prefix)
-                and workdir.stat().st_mtime < older_than
-            ):
+            if not workdir.name.startswith(extractors_settings.workdir_prefix):
+                continue
+
+            try:
+                modified = workdir.stat().st_mtime
+            except FileNotFoundError:
+                # Its job has just finished, or another worker purged it
+                continue
+
+            if modified < older_than:
                 shutil.rmtree(workdir, ignore_errors=True)

@@ -1,6 +1,7 @@
 # Standard library imports
 import asyncio
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 # Third-party imports
@@ -48,3 +49,24 @@ def test_purge_before_the_first_job_leaves_a_missing_root_alone(
     asyncio.run(Workspace(root, tmp_path / "cookies").purge_stale(3600))
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_purge_goes_on_when_another_worker_removed_a_directory_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = Workspace(tmp_path, tmp_path / "cookies")
+    gone, stale, fresh = (asyncio.run(workspace.create()) for _ in range(3))
+    _make_old(gone)
+    _make_old(stale)
+
+    def list_then_lose_one(root: Path) -> Iterator[Path]:
+        # Listed, then deleted before anyone looks at it
+        gone.rmdir()
+
+        return iter([gone, stale, fresh])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", list_then_lose_one)
+        asyncio.run(workspace.purge_stale(3600))
+
+    assert list(tmp_path.iterdir()) == [fresh]
