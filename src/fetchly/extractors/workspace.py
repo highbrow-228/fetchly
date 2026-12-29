@@ -7,9 +7,8 @@ from pathlib import Path
 from typing import Optional
 
 # Local imports
+from fetchly.extractors.config import extractors_settings
 from fetchly.links.enums import Platform
-
-_PREFIX = "job-"
 
 
 class Workspace:
@@ -39,7 +38,11 @@ class Workspace:
 
     def _create(self) -> Path:
         self._root.mkdir(parents=True, exist_ok=True)
-        workdir = Path(tempfile.mkdtemp(prefix=_PREFIX, dir=self._root))
+        workdir = Path(
+            tempfile.mkdtemp(
+                prefix=extractors_settings.workdir_prefix, dir=self._root
+            )
+        )
         workdir.chmod(
             0o755
             # The Bot API server runs as another user and must read it
@@ -61,6 +64,8 @@ class Workspace:
         return target
 
     def _purge(self, older_than: float) -> None:
-        for workdir in self._root.glob(_PREFIX + "*"):
+        for workdir in self._root.glob(
+            extractors_settings.workdir_prefix + "*"
+        ):
             if workdir.stat().st_mtime < older_than:
                 shutil.rmtree(workdir, ignore_errors=True)

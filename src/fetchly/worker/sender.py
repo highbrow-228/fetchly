@@ -23,10 +23,9 @@ from fetchly.cache.models import CachedItem
 from fetchly.extractors.enums import MediaKind
 from fetchly.queue.models import Job
 from fetchly.ratelimit import SendLimiter
+from fetchly.worker.config import worker_settings
 from fetchly.worker.errors import SendError
 from fetchly.worker.models import Outgoing
-
-TELEGRAM_ALBUM_SIZE = 10
 
 
 class MediaSender:
@@ -60,7 +59,9 @@ class MediaSender:
             # The caption went out with the first part
             caption = None
 
-        for chunk in batched(items[len(sent) :], TELEGRAM_ALBUM_SIZE):
+        for chunk in batched(
+            items[len(sent) :], worker_settings.telegram_album_size
+        ):
             await self._limiter.acquire(job.chat_id, len(chunk))
 
             if len(chunk) == 1:
@@ -91,7 +92,11 @@ class MediaSender:
         rows = json.loads(stored) if stored else []
         # Whole albums only, and fewer than the post has
         # otherwise the post has changed
-        if not rows or len(rows) >= total or len(rows) % TELEGRAM_ALBUM_SIZE:
+        if (
+            not rows
+            or len(rows) >= total
+            or len(rows) % worker_settings.telegram_album_size
+        ):
             return []
 
         return [CachedItem.model_validate(row) for row in rows]

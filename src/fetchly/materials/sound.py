@@ -3,10 +3,7 @@ from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.errors import ExtractionTimeoutError
 from fetchly.extractors.models import MediaResult
 from fetchly.extractors.slideshow import build_slideshow
-
-# Longest one ffmpeg step of a slideshow may take
-# past it the photos are sent as they are
-_SLIDESHOW_TIMEOUT_SECONDS = 120
+from fetchly.materials.config import materials_settings
 
 
 async def photos_with_sound_as_video(
@@ -27,7 +24,9 @@ async def photos_with_sound_as_video(
             [item.path for item in media.items],
             media.sound,
             max_seconds=max_seconds,
-            timeout_seconds=min(timeout_seconds, _SLIDESHOW_TIMEOUT_SECONDS),
+            timeout_seconds=min(
+                timeout_seconds, materials_settings.slideshow_timeout_seconds
+            ),
         )
     except (ExtractionTimeoutError, OSError):
         # The photos are downloaded already, better them than nothing

@@ -4,50 +4,10 @@ from typing import Optional
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 # Local imports
+from fetchly.links.config import links_settings
 from fetchly.links.enums import Platform
 from fetchly.links.models import Link
 from fetchly.links.platform import platform_for_host
-
-# Query parameters that identify the media
-# everything else is tracking noise
-_FACEBOOK_PARAMS = ("v", "story_fbid", "fbid", "id")
-_YOUTUBE_PATH_PREFIXES = ("/shorts/", "/live/", "/embed/")
-# Paths of a single post
-# Profiles, feeds, searches and redirectors are not media links
-_POST_PATHS: dict[Platform, str] = {
-    Platform.TIKTOK: r"/@[^/]+/(video|photo)/\d+|/t/\w+",
-    Platform.INSTAGRAM: (
-        r"/([^/]+/)?(p|reel|reels|tv)/[\w-]+|/share/((p|reel)/)?[\w-]+|/stories/[^/]+/\d+"
-    ),
-    Platform.TWITTER: r"/(i/web|[^/]+)/status(es)?/\d+(/(photo|video)/\d+)?",
-    Platform.REDDIT: (
-        r"(/(r|u|user)/[^/]+)?/comments/\w+(/[^/]*(/\w+)?)?|/r/[^/]+/s/\w+|/gallery/\w+"
-    ),
-    Platform.FACEBOOK: (
-        r"/reel/\d+|/share(/[vrp])?/\w+|/videos/\d+|/[^/]+/(videos|posts)/([^/]+/)?\w+"
-        r"|/groups/[^/]+/(permalink|posts)/\d+|/[^/]+/photos/[^/]+/\d+"
-    ),
-}
-# Facebook pages whose post is named by the query string
-_FACEBOOK_QUERY_PATHS = (
-    "/watch",
-    "/photo",
-    "/photo.php",
-    "/video.php",
-    "/story.php",
-    "/permalink.php",
-)
-# Short-link hosts
-# the whole path is one opaque code (or a file name on i.redd.it)
-_SHORT_HOSTS = (
-    "vm.tiktok.com",
-    "vt.tiktok.com",
-    "redd.it",
-    "v.redd.it",
-    "i.redd.it",
-    "fb.watch",
-)
-_SHORT_PATH = r"/[\w-]+(\.\w+)?"
 
 
 def parse_link(raw: str) -> Optional[Link]:
@@ -76,12 +36,19 @@ def _generic(
     path = path.rstrip("/")
     host = host.removeprefix("www.")
 
-    if platform is Platform.FACEBOOK and path in _FACEBOOK_QUERY_PATHS:
-        post_params = _keep_params(query, _FACEBOOK_PARAMS)
+    if (
+        platform is Platform.FACEBOOK
+        and path in links_settings.facebook_query_paths
+    ):
+        post_params = _keep_params(query, links_settings.facebook_params)
         if post_params:
             return urlunsplit(("https", host, path, post_params, ""))
 
-    pattern = _SHORT_PATH if host in _SHORT_HOSTS else _POST_PATHS[platform]
+    pattern = (
+        links_settings.short_path
+        if host in links_settings.short_hosts
+        else links_settings.post_paths[platform]
+    )
     if not re.fullmatch(pattern, path):
         return None
 
@@ -96,7 +63,7 @@ def _youtube(host: str, path: str, query: str) -> Optional[str]:
     elif path == "/watch":
         video_id = parse_qs(query).get("v", [""])[0]
     else:
-        for prefix in _YOUTUBE_PATH_PREFIXES:
+        for prefix in links_settings.youtube_path_prefixes:
             if path.startswith(prefix):
                 video_id = path.removeprefix(prefix).split("/")[0]
 

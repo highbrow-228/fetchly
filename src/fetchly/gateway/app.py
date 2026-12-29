@@ -5,7 +5,6 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler
 from aiohttp import web
 
 # Local imports
-from fetchly.config import WEBHOOK_PATH
 from fetchly.gateway.commands import StatsCommand, send_help
 from fetchly.gateway.intake import LinkIntake
 from fetchly.gateway.membership import MembershipTracker
@@ -33,7 +32,7 @@ def build_dispatcher(
 
 
 def build_webhook_app(
-    dispatcher: Dispatcher, bot: Bot, secret: str
+    dispatcher: Dispatcher, bot: Bot, *, secret: str, path: str
 ) -> web.Application:
     app = web.Application()
     # Updates are handled in background tasks
@@ -41,6 +40,6 @@ def build_webhook_app(
     handler = SimpleRequestHandler(
         dispatcher, bot, handle_in_background=True, secret_token=secret
     )
-    handler.register(app, path=WEBHOOK_PATH)
+    handler.register(app, path=path)
 
     return app

@@ -5,9 +5,8 @@ from urllib.parse import urlsplit
 from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.models import MediaResult
 from fetchly.links.enums import Platform
+from fetchly.materials.config import materials_settings
 from fetchly.materials.enums import MaterialKind
-
-_INSTAGRAM_STORY_PATH = "/stories/"
 
 
 def classify(url: str, media: MediaResult) -> MaterialKind:
@@ -20,7 +19,9 @@ def classify(url: str, media: MediaResult) -> MaterialKind:
         # Instagram names a story in the link
         # TikTok only in the metadata, which the extractor has read
         media.platform is Platform.INSTAGRAM
-        and urlsplit(url).path.startswith(_INSTAGRAM_STORY_PATH)
+        and urlsplit(url).path.startswith(
+            materials_settings.instagram_story_path
+        )
     ):
         return MaterialKind.STORY
 

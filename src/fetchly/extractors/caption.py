@@ -4,9 +4,8 @@ from html import escape
 from typing import Any, Optional
 
 # Local imports
+from fetchly.extractors.config import extractors_settings
 from fetchly.links.enums import Platform
-
-_MISSING = "None"
 
 
 def build_caption(platform: Platform, entry: dict[str, Any]) -> str:
@@ -87,7 +86,7 @@ def _author(platform: Platform, entry: dict[str, Any]) -> str:
         or entry.get("uploader_id")
     )
     if not name:
-        return _MISSING
+        return extractors_settings.ytdlp_missing_value
 
     url = (
         entry.get("uploader_url")
@@ -121,14 +120,14 @@ def _date(upload_date: Any) -> str:
         or len(upload_date) != 8
         # yt-dlp gives the date as YYYYMMDD
     ):
-        return _MISSING
+        return extractors_settings.ytdlp_missing_value
 
     return f"{upload_date[6:]}.{upload_date[4:6]}.{upload_date[:4]}"
 
 
 def _views(count: Any) -> str:
     if not isinstance(count, int):
-        return _MISSING
+        return extractors_settings.ytdlp_missing_value
 
     return f"{count:,}".replace(",", " ")
 
@@ -136,7 +135,7 @@ def _views(count: Any) -> str:
 def _track(entry: dict[str, Any]) -> str:
     track, artist = entry.get("track"), entry.get("artist")
     if not track:
-        return _MISSING
+        return extractors_settings.ytdlp_missing_value
 
     label = escape(f"{track} — {artist}" if artist else str(track))
 
@@ -160,4 +159,8 @@ def _tiktok_music_url(music: dict[str, Any]) -> Optional[str]:
 
 
 def _text(value: Any) -> str:
-    return escape(str(value)) if value else _MISSING
+    return (
+        escape(str(value))
+        if value
+        else extractors_settings.ytdlp_missing_value
+    )

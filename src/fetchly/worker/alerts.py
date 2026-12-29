@@ -6,12 +6,9 @@ from redis.asyncio import Redis
 
 # Local imports
 from fetchly.links.enums import Platform
+from fetchly.worker.config import worker_settings
 
 log = structlog.stdlib.get_logger(__name__)
-
-# Private posts need a login too, so one refusal proves nothing
-# a streak means dead cookies
-LOGIN_STREAK = 3
 
 
 class LoginAlert:
@@ -26,7 +23,7 @@ class LoginAlert:
 
     async def refused(self, platform: Platform) -> None:
         streak = await self._redis.incr(_streak_key(platform))
-        if streak != LOGIN_STREAK:
+        if streak != worker_settings.login_streak:
             # One message per streak, not one per refusal
             return
 

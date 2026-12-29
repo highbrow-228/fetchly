@@ -7,15 +7,9 @@ from aiogram.types import Message
 # Local imports
 from fetchly.db import DownloadRepository
 from fetchly.db.models import PlatformStats
+from fetchly.gateway.config import gateway_settings
+from fetchly.gateway.texts import HELP_TEXT
 from fetchly.queue import JobQueue
-
-STATS_WINDOW = timedelta(hours=24)
-
-HELP_TEXT = (
-    "Я завантажую медіа за посиланнями з TikTok, Instagram, YouTube, X, Reddit"
-    " і Facebook.\n\nДодайте мене до групи і надішліть посилання: я відповім"
-    " відео або альбомом."
-)
 
 
 async def send_help(message: Message) -> None:
@@ -28,10 +22,14 @@ class StatsCommand:
         self._queue = queue
 
     async def __call__(self, message: Message) -> None:
+        hours = gateway_settings.stats_window_hours
         stats = await self._downloads.stats_since(
-            datetime.now(UTC) - STATS_WINDOW
+            datetime.now(UTC) - timedelta(hours=hours)
         )
-        lines = ["Статистика за 24 години:", *(_format(row) for row in stats)]
+        lines = [
+            f"Статистика за {hours} год:",
+            *(_format(row) for row in stats),
+        ]
 
         if not stats:
             lines.append("завантажень не було")

@@ -7,14 +7,13 @@ from aiogram.types import Message, ReactionTypeEmoji
 
 # Local imports
 from fetchly.gateway.access import ChatAccess
+from fetchly.gateway.config import gateway_settings
 from fetchly.gateway.entities import message_links
 from fetchly.links.models import Link
 from fetchly.queue import JobQueue, MessageTracker
 from fetchly.queue.models import Job
 from fetchly.ratelimit import IntakeLimiter
 from fetchly.telemetry import Metrics
-
-ACCEPTED_REACTION = "👀"
 
 
 class LinkIntake:
@@ -54,7 +53,9 @@ class LinkIntake:
             return
 
         with contextlib.suppress(TelegramAPIError):
-            await message.react([ReactionTypeEmoji(emoji=ACCEPTED_REACTION)])
+            await message.react(
+                [ReactionTypeEmoji(emoji=gateway_settings.accepted_reaction)]
+            )
 
         await self._enqueue(message, accepted)
 

@@ -5,7 +5,8 @@ from typing import Optional
 # Third-party imports
 from redis.asyncio import Redis
 
-WINDOW_SECONDS = 60
+# Local imports
+from fetchly.ratelimit.config import ratelimit_settings
 
 
 class IntakeLimiter:
@@ -17,14 +18,14 @@ class IntakeLimiter:
 
     async def exceeded(self, user_id: int, chat_id: int) -> Optional[str]:
         """Count one download. Returns the scope that hit its limit, if any."""
-        window = int(time.time()) // WINDOW_SECONDS
+        window = int(time.time()) // ratelimit_settings.intake_window_seconds
 
         for scope, subject in (("user", user_id), ("chat", chat_id)):
             key = f"fetchly:rl:{scope}:{subject}:{window}"
 
             async with self._redis.pipeline(transaction=True) as pipe:
                 pipe.incr(key)
-                pipe.expire(key, WINDOW_SECONDS)
+                pipe.expire(key, ratelimit_settings.intake_window_seconds)
                 count, _ = await pipe.execute()
 
             if int(count) > self._limits[scope]:

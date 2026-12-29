@@ -39,7 +39,9 @@ async def run(settings: Settings) -> None:
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     bot = create_bot(settings)
     metrics = Metrics()
-    downloads = DownloadRepository(sessions)
+    downloads = DownloadRepository(
+        sessions, partition_lock_id=settings.partition_lock_id
+    )
     workspace = Workspace(settings.shared_dir, settings.cookies_dir)
 
     helper_sessions = HelperSessionStore(redis, settings.helper_session)

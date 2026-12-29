@@ -36,15 +36,13 @@ from fetchly.materials.enums import MaterialKind
 from fetchly.queue.models import Job
 from fetchly.ratelimit import PlatformPauser
 from fetchly.telemetry import Metrics
+from fetchly.worker.config import worker_settings
 from fetchly.worker.errors import LockTimeoutError
 from fetchly.worker.models import Outcome, Outgoing
 from fetchly.worker.sender import MediaSender
 
 log = structlog.stdlib.get_logger(__name__)
 
-# Telegram's words for a file_id it no longer accepts
-# Other 400s are about the chat
-_STALE_FILE_ID_MARKERS = ("file identifier", "file reference", "file_id")
 # The owner's own limits
 # another bot must not be a way around them
 _LIMIT_ERRORS = (MediaTooLargeError, MediaTooLongError)
@@ -120,7 +118,7 @@ class JobProcessor:
         except TelegramBadRequest as error:
             if not any(
                 marker in error.message.lower()
-                for marker in _STALE_FILE_ID_MARKERS
+                for marker in worker_settings.stale_file_id_markers
             ):
                 raise
 

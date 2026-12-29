@@ -1,5 +1,5 @@
-# Longest refusal text shown to the user, in characters
-_REFUSAL_MAX_LENGTH = 1000
+# Local imports
+from fetchly.fallback.config import fallback_settings
 
 
 class HelperError(Exception):
@@ -16,7 +16,7 @@ class HelperRefusedError(HelperError):
             "refused"
             # The text stays out of the logs, it may contain the link
         )
-        self.text = text[:_REFUSAL_MAX_LENGTH]
+        self.text = text[: fallback_settings.refusal_max_length]
 
 
 class HelperLoggedOutError(HelperError):

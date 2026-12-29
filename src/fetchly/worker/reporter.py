@@ -20,35 +20,11 @@ from fetchly.queue import MessageTracker
 from fetchly.queue.models import Job
 from fetchly.telemetry import Metrics
 from fetchly.worker.alerts import LoginAlert
+from fetchly.worker.config import worker_settings
 from fetchly.worker.models import Outcome
+from fetchly.worker.texts import FAILURE_TEXTS, UNKNOWN_FAILURE_TEXT
 
 log = structlog.stdlib.get_logger(__name__)
-
-FAILURE_REACTION = "🤷"
-_BLOCKED_TEXT = (
-    "Не вийшло: платформа тимчасово блокує завантаження. Спробуйте пізніше."
-)
-_UNKNOWN_TEXT = "Не вийшло: сталася внутрішня помилка."
-# Every failure gets a reply that says why
-# results not listed here get _UNKNOWN_TEXT
-FAILURE_TEXTS = {
-    Result.FAILED: (
-        "Не вийшло: платформа не віддала цей допис. Можливо, його видалено,"
-        " приховано або він ще недоступний — спробуйте надіслати посилання"
-        " пізніше."
-    ),
-    Result.NO_MEDIA: (
-        "Не вийшло: у цьому дописі не знайшлося ні фото, ні відео."
-    ),
-    Result.TIMEOUT: "Не вийшло: завантаження тривало надто довго.",
-    Result.LOGIN_REQUIRED: (
-        "Не вийшло: цей допис видно лише після входу в акаунт."
-    ),
-    Result.TOO_LARGE: "Не вийшло: файл завеликий.",
-    Result.TOO_LONG: "Не вийшло: відео задовге.",
-    Result.BLOCKED: _BLOCKED_TEXT,
-    Result.PAUSED: _BLOCKED_TEXT,
-}
 
 
 class Reporter:
@@ -95,7 +71,9 @@ class Reporter:
         reaction: list[ReactionTypeUnion] = []
 
         if any_failed:
-            reaction.append(ReactionTypeEmoji(emoji=FAILURE_REACTION))
+            reaction.append(
+                ReactionTypeEmoji(emoji=worker_settings.failure_reaction)
+            )
 
         with contextlib.suppress(TelegramAPIError):
             await self._bot.set_message_reaction(
@@ -106,7 +84,7 @@ class Reporter:
         if outcome.result == Result.OK:
             return
 
-        text = FAILURE_TEXTS.get(outcome.result, _UNKNOWN_TEXT)
+        text = FAILURE_TEXTS.get(outcome.result, UNKNOWN_FAILURE_TEXT)
         # The helper's own words are more specific than ours
         if outcome.helper_refusal:
             text = f"Не вийшло. {outcome.helper_refusal}"

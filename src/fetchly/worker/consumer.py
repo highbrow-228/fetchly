@@ -16,6 +16,7 @@ from fetchly.extractors.enums import Result
 from fetchly.extractors.errors import ExtractionError
 from fetchly.queue import JobQueue
 from fetchly.queue.models import Delivery
+from fetchly.worker.config import worker_settings
 from fetchly.worker.errors import SendError
 from fetchly.worker.models import Outcome
 from fetchly.worker.processor import JobProcessor
@@ -23,10 +24,6 @@ from fetchly.worker.reporter import Reporter
 
 log = structlog.stdlib.get_logger(__name__)
 
-# Seconds a failed job waits before its 2nd, 3rd and 4th try
-# The last value repeats for later tries
-# What a platform refuses now it often gives a little later
-_RETRY_DELAYS_SECONDS = (10, 60, 300)
 # Telegram refused the message itself
 # downloading everything again changes nothing
 _PERMANENT_ERRORS = (
@@ -91,8 +88,11 @@ class Consumer:
             heartbeat.cancel()
 
         if retryable and delivery.attempt < self._max_attempts:
-            delay = _RETRY_DELAYS_SECONDS[
-                min(delivery.attempt, len(_RETRY_DELAYS_SECONDS)) - 1
+            delay = worker_settings.retry_delays_seconds[
+                min(
+                    delivery.attempt, len(worker_settings.retry_delays_seconds)
+                )
+                - 1
             ]
             await self._queue.retry(delivery, delay)
             return

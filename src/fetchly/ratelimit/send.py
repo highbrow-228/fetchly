@@ -5,8 +5,8 @@ import time
 # Third-party imports
 from redis.asyncio import Redis
 
-CHAT_WINDOW_SECONDS = 60
-GLOBAL_WINDOW_SECONDS = 1
+# Local imports
+from fetchly.ratelimit.config import ratelimit_settings
 
 
 class SendLimiter:
@@ -21,13 +21,13 @@ class SendLimiter:
         """Wait until `messages` more messages fit into both limits."""
         await self._wait(
             f"fetchly:send:chat:{chat_id}",
-            CHAT_WINDOW_SECONDS,
+            ratelimit_settings.send_chat_window_seconds,
             self._chat_limit,
             messages,
         )
         await self._wait(
             "fetchly:send:global",
-            GLOBAL_WINDOW_SECONDS,
+            ratelimit_settings.send_global_window_seconds,
             self._global_limit,
             messages,
         )

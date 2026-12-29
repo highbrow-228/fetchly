@@ -4,10 +4,9 @@ from aiogram.types import ChatMemberUpdated
 
 # Local imports
 from fetchly.db import ChatRepository
+from fetchly.gateway.config import gateway_settings
 
 log = structlog.stdlib.get_logger(__name__)
-
-_GONE = frozenset({"left", "kicked"})
 
 
 class MembershipTracker:
@@ -15,7 +14,9 @@ class MembershipTracker:
         self._chats = chats
 
     async def __call__(self, update: ChatMemberUpdated) -> None:
-        active = update.new_chat_member.status not in _GONE
+        active = (
+            update.new_chat_member.status not in gateway_settings.gone_statuses
+        )
         await self._chats.set_active(
             update.chat.id, update.chat.type, active=active
         )

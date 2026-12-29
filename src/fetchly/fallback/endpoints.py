@@ -6,6 +6,7 @@ from aiohttp import web
 from pydantic import ValidationError
 
 # Local imports
+from fetchly.fallback.config import fallback_settings
 from fetchly.fallback.errors import HelperLoginError
 from fetchly.fallback.helper import HelperChain
 from fetchly.fallback.login_service import HelperLoginService
@@ -15,8 +16,6 @@ from fetchly.fallback.models import (
     LoginResult,
     LoginStart,
 )
-
-_BEARER = "Bearer "
 
 
 def add_helper_routes(
@@ -33,11 +32,15 @@ def add_helper_routes(
 
     def allowed(request: web.Request) -> bool:
         given = request.headers.get("Authorization", "")
-        if not admin_token or not given.startswith(_BEARER):
+        if not admin_token or not given.startswith(
+            fallback_settings.bearer_prefix
+        ):
             return False
 
         # aiohttp keeps bytes that are not UTF-8 as surrogates
-        token = given.removeprefix(_BEARER).encode(errors="surrogateescape")
+        token = given.removeprefix(fallback_settings.bearer_prefix).encode(
+            errors="surrogateescape"
+        )
 
         return hmac.compare_digest(token, admin_token.encode())
 

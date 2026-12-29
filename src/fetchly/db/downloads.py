@@ -10,14 +10,13 @@ from fetchly.db.models import PlatformStats
 from fetchly.db.tables import Download
 from fetchly.extractors.enums import Result
 
-# Arbitrary constant
-# serializes partition DDL across workers
-_PARTITION_LOCK_ID = 7_081_901
-
 
 class DownloadRepository:
-    def __init__(self, sessions: SessionFactory) -> None:
+    def __init__(
+        self, sessions: SessionFactory, *, partition_lock_id: int
+    ) -> None:
         self._sessions = sessions
+        self._partition_lock_id = partition_lock_id
 
     async def record(
         self,
@@ -72,7 +71,7 @@ class DownloadRepository:
         async with self._sessions.begin() as session:
             await session.execute(
                 text("SELECT pg_advisory_xact_lock(:id)"),
-                {"id": _PARTITION_LOCK_ID},
+                {"id": self._partition_lock_id},
             )
 
             for start in (this_month, _next_month(this_month)):
