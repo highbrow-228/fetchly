@@ -72,7 +72,8 @@ def _youtube(host: str, path: str, query: str) -> Optional[str]:
             if path.startswith(prefix):
                 video_id = path.removeprefix(prefix).split("/")[0]
 
-    if not video_id:
+    # A decoded query value may carry "&" and smuggle other parameters in
+    if not video_id or not re.fullmatch(r"[A-Za-z0-9_-]+", video_id):
         return None
 
     return f"https://www.youtube.com/watch?v={video_id}"
