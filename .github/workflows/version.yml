@@ -72,3 +72,21 @@ jobs:
               docker buildx imagetools create \
                   --tag "$prefix$name:$version" "$prefix$name:$built"
           done
+
+  publish-the-release:
+    # The release page must not name a version that has no images
+    needs: name-the-images
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the GitHub release of the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A second run of the workflow finds the release in place
+        run: |
+          gh release view "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+              gh release create "$GITHUB_REF_NAME" \
+                  --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

@@ -50,10 +50,69 @@ match sys.argv[1:]:
         sys.exit(f"unexpected docker command: {{other}}")
 """
 
+# Stands in for gh, the releases of GitHub are a JSON file
+_FAKE_GH = """\
+#!{python}
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
 
-def _block(header: str) -> str:
-    """Lines nested under the only line that reads as the header."""
-    lines = _WORKFLOW.read_text(encoding="utf-8").splitlines()
+parser = argparse.ArgumentParser()
+commands = parser.add_subparsers(dest="command", required=True)
+view = commands.add_parser("view")
+# Without a tag gh shows the latest release
+view.add_argument("tag", nargs="?")
+create = commands.add_parser("create")
+create.add_argument("tag")
+create.add_argument("--verify-tag", action="store_true")
+create.add_argument("--generate-notes", action="store_true")
+for command in (view, create):
+    command.add_argument("--repo", "-R", required=True)
+
+if sys.argv[1] != "release":
+    sys.exit(f"unexpected gh command: {{sys.argv[1:]}}")
+args = parser.parse_args(sys.argv[2:])
+if not os.environ.get("GH_TOKEN") and not os.environ.get("GITHUB_TOKEN"):
+    sys.exit("gh: set the GH_TOKEN environment variable")
+
+folder = Path(__file__).parent
+releases = json.loads((folder / "releases.json").read_text())
+found = [
+    release
+    for release in releases
+    if release["repo"] == args.repo and args.tag in (None, release["tag"])
+]
+
+if args.command == "view":
+    sys.exit(None if found else "release not found")
+if found or (folder / "create-fails").exists():
+    sys.exit("HTTP 422: Validation Failed")
+releases.append(
+    {{
+        "repo": args.repo,
+        "tag": args.tag,
+        "verify_tag": args.verify_tag,
+        "generate_notes": args.generate_notes,
+    }}
+)
+(folder / "releases.json").write_text(json.dumps(releases))
+"""
+
+
+def _block(*headers: str) -> str:
+    """Lines nested under the headers, each looked up inside the previous."""
+    text = _WORKFLOW.read_text(encoding="utf-8")
+    for header in headers:
+        text = _nested(text, header)
+
+    return text
+
+
+def _nested(text: str, header: str) -> str:
+    """Lines nested under the only line of the text that is the header."""
+    lines = text.splitlines()
     [start] = [i for i, line in enumerate(lines) if line.strip() == header]
     indent = len(lines[start]) - len(lines[start].lstrip())
 
@@ -80,7 +139,7 @@ def _push_tag(
 
     # GitHub runs a step the same way
     step = subprocess.run(
-        ["bash", "-e", "-c", _block("run: |")],
+        ["bash", "-e", "-c", _block("name-the-images:", "run: |")],
         env={
             "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}",
             "GITHUB_REPOSITORY_OWNER": "Example-Owner",
@@ -92,6 +151,48 @@ def _push_tag(
     )
 
     return step.returncode, json.loads((folder / "registry.json").read_text())
+
+
+def _release(tag: str) -> dict[str, object]:
+    """A release as the fake gh keeps it."""
+    return {
+        "repo": "Example-Owner/fetchly",
+        "tag": tag,
+        "verify_tag": True,
+        "generate_notes": True,
+    }
+
+
+def _publish(
+    folder: Path, releases: list[dict[str, object]], create_fails: bool = False
+) -> tuple[int, list[dict[str, object]]]:
+    """Exit code of the step for v1.2.0 and the releases after it."""
+    gh = folder / "gh"
+    gh.write_text(_FAKE_GH.format(python=sys.executable))
+    gh.chmod(0o755)
+    (folder / "releases.json").write_text(json.dumps(releases))
+    if create_fails:
+        (folder / "create-fails").touch()
+
+    # gh gets a token only if the workflow hands it over
+    declared = dict(
+        re.findall(
+            r"^ *([A-Z_]+): (.+)$", _block("publish-the-release:"), re.M
+        )
+    )
+    step = subprocess.run(
+        ["bash", "-e", "-c", _block("publish-the-release:", "run: |")],
+        env={
+            **declared,
+            "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "Example-Owner/fetchly",
+            "GITHUB_REF_NAME": "v1.2.0",
+        },
+        check=False,
+        timeout=30,
+    )
+
+    return step.returncode, json.loads((folder / "releases.json").read_text())
 
 
 @pytest.mark.parametrize(
@@ -194,5 +295,58 @@ def test_only_a_full_version_tag_starts_the_workflow(
     assert any(re.fullmatch(p, tag) for p in patterns) is starts
 
 
-def test_job_may_only_write_packages() -> None:
-    assert _block("permissions:").split("\n") == ["packages: write"]
+@pytest.mark.parametrize(
+    ("job", "permissions"),
+    [
+        ("name-the-images:", ["packages: write"]),
+        ("publish-the-release:", ["contents: write"]),
+    ],
+)
+def test_job_has_a_single_permission(job: str, permissions: list[str]) -> None:
+    assert _block(job, "permissions:").splitlines() == permissions
+
+
+def test_workflow_itself_gives_no_permission() -> None:
+    lines = _WORKFLOW.read_text(encoding="utf-8").splitlines()
+
+    assert "permissions: {}" in lines
+
+
+def test_release_waits_for_the_images_to_be_named() -> None:
+    job = _block("publish-the-release:")
+
+    # An if such as always() would start the job after a failure too
+    assert re.findall(r"^(?:needs|if):.*", job, re.M) == [
+        "needs: name-the-images"
+    ]
+
+
+def test_version_gets_a_release_next_to_the_previous_one(
+    tmp_path: Path,
+) -> None:
+    code, releases = _publish(tmp_path, [_release("v1.1.0")])
+
+    assert code == 0
+    assert releases == [
+        _release("v1.1.0"),
+        {
+            "repo": "Example-Owner/fetchly",
+            "tag": "v1.2.0",
+            "verify_tag": True,
+            "generate_notes": True,
+        },
+    ]
+
+
+def test_rerun_keeps_the_release_that_exists(tmp_path: Path) -> None:
+    code, releases = _publish(tmp_path, [_release("v1.2.0")])
+
+    assert code == 0
+    assert releases == [_release("v1.2.0")]
+
+
+def test_step_fails_when_the_release_is_not_created(tmp_path: Path) -> None:
+    code, releases = _publish(tmp_path, [], create_fails=True)
+
+    assert code != 0
+    assert releases == []
