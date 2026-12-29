@@ -7,7 +7,10 @@ import pytest
 from aiogram.exceptions import (
     TelegramAPIError,
     TelegramBadRequest,
+    TelegramForbiddenError,
     TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
 )
 from aiogram.methods import GetChatMember
 from aiogram.types import (
@@ -18,6 +21,7 @@ from aiogram.types import (
     ChatMemberRestricted,
     User,
 )
+from structlog.testing import capture_logs
 
 # Local imports
 from fetchly.gateway.access import ChatAccess
@@ -29,7 +33,10 @@ _TRUSTED = 1002
 _USER = User(id=_OWNER, is_bot=False, first_name="User")
 _REQUEST = GetChatMember(chat_id=_CHAT, user_id=_OWNER)
 _UNKNOWN_USER = TelegramBadRequest(_REQUEST, "user not found")
+_BOT_KICKED = TelegramForbiddenError(_REQUEST, "bot was kicked")
 _NO_NETWORK = TelegramNetworkError(_REQUEST, "timeout")
+_SERVER_ERROR = TelegramServerError(_REQUEST, "Bad Gateway")
+_TOO_MANY_REQUESTS = TelegramRetryAfter(_REQUEST, "flood", retry_after=5)
 
 
 class FakeRedis:
@@ -160,8 +167,9 @@ def test_another_trusted_user_opens_the_chat_without_the_owner(
         (ChatMemberMember(user=_USER), True),
         (ChatMemberLeft(user=_USER), False),
         (_UNKNOWN_USER, False),
+        (_BOT_KICKED, False),
     ],
-    ids=["present", "left", "unknown to Telegram"],
+    ids=["present", "left", "unknown to Telegram", "bot kicked"],
 )
 def test_answer_is_remembered_for_the_configured_time(
     monkeypatch: pytest.MonkeyPatch, member: Any, expected: bool
@@ -189,3 +197,83 @@ def test_answer_for_one_chat_is_not_used_for_another() -> None:
     bot.members[_OWNER] = ChatMemberLeft(user=_USER)
 
     assert asyncio.run(access.allows(-1002)) is False
+
+
+def test_chat_opens_as_soon_as_telegram_answers_again() -> None:
+    bot = FakeBot({_OWNER: _NO_NETWORK})
+    access = _access(bot, FakeRedis())
+    asyncio.run(access.allows(_CHAT))
+
+    bot.members[_OWNER] = ChatMemberMember(user=_USER)
+
+    # A network error says nothing about the owner
+    assert asyncio.run(access.allows(_CHAT)) is True
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [_NO_NETWORK, _SERVER_ERROR, _TOO_MANY_REQUESTS],
+    ids=["network", "server error", "too many requests"],
+)
+def test_failure_of_telegram_closes_the_chat_for_one_message_only(
+    failure: TelegramAPIError,
+) -> None:
+    bot, redis = FakeBot({_OWNER: failure}), FakeRedis()
+    access = _access(bot, redis)
+
+    with capture_logs() as logs:
+        first = asyncio.run(access.allows(_CHAT))
+    second = asyncio.run(access.allows(_CHAT))
+
+    assert (first, second) == (False, False)
+    assert bot.requests == 2
+    assert redis.lifetimes == []
+    assert logs == [
+        {
+            "event": "presence_unknown",
+            "log_level": "warning",
+            "chat_id": -1001,
+        }
+    ]
+
+
+# Both orders, the failure may come before or after the answer
+@pytest.mark.parametrize(
+    ("owner", "trusted"),
+    [
+        (_NO_NETWORK, ChatMemberMember(user=_USER)),
+        (ChatMemberMember(user=_USER), _NO_NETWORK),
+    ],
+    ids=["owner unanswered", "other unanswered"],
+)
+def test_present_user_opens_the_chat_when_the_other_is_unanswered(
+    owner: Any, trusted: Any
+) -> None:
+    bot, redis = FakeBot({_OWNER: owner, _TRUSTED: trusted}), FakeRedis()
+    access = _access(bot, redis)
+    first = asyncio.run(access.allows(_CHAT))
+
+    # Only a remembered answer keeps the chat open from here
+    bot.members[_OWNER] = _NO_NETWORK
+    bot.members[_TRUSTED] = _NO_NETWORK
+
+    assert first is True
+    assert asyncio.run(access.allows(_CHAT)) is True
+
+
+@pytest.mark.parametrize(
+    ("owner", "trusted"),
+    [
+        (_NO_NETWORK, ChatMemberLeft(user=_USER)),
+        (ChatMemberLeft(user=_USER), _NO_NETWORK),
+        (_NO_NETWORK, _UNKNOWN_USER),
+    ],
+    ids=["other left", "owner left", "other unknown to Telegram"],
+)
+def test_absence_is_not_remembered_while_one_user_is_unanswered(
+    owner: Any, trusted: Any
+) -> None:
+    bot, redis = FakeBot({_OWNER: owner, _TRUSTED: trusted}), FakeRedis()
+
+    assert asyncio.run(_access(bot, redis).allows(_CHAT)) is False
+    assert redis.lifetimes == []
