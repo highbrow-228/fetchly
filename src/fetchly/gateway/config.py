@@ -26,11 +26,10 @@ class GatewaySettings(BaseSettings):
     )
     absent_statuses: tuple[ChatMemberStatus, ...] = Field(
         default=(ChatMemberStatus.LEFT, ChatMemberStatus.KICKED),
-        description="Member statuses that mean the user is not in the chat",
-    )
-    gone_statuses: frozenset[str] = Field(
-        default=frozenset({"left", "kicked"}),
-        description="Member statuses that mean the bot is out of the chat",
+        description=(
+            "Member statuses that mean a user, or the bot itself, is not in"
+            " the chat"
+        ),
     )
 
     # Commands
