@@ -1,6 +1,6 @@
 # Standard library imports
 import asyncio
-from typing import Optional
+from typing import Any, Optional
 
 # Third-party imports
 import pytest
@@ -15,7 +15,7 @@ from aiogram.exceptions import (
 from aiogram.methods import LogOut
 
 # Local imports
-from fetchly.gateway.bootstrap import leave_cloud_api
+from fetchly.gateway.bootstrap import leave_cloud_api, register_webhook
 
 _TOKEN = "123456:made-up"
 
@@ -110,3 +110,42 @@ def test_next_start_does_not_log_out_again_when_the_cloud_answered(
     asyncio.run(leave_cloud_api(_TOKEN, redis))
 
     assert cloud.log_outs == 1
+
+
+class WebhookBot:
+    def __init__(self) -> None:
+        self.webhooks: list[dict[str, Any]] = []
+
+    async def set_webhook(self, url: str, **options: Any) -> bool:
+        self.webhooks.append({"url": url, **options})
+
+        return True
+
+
+def test_webhook_is_registered_with_the_current_address_of_the_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    addresses = {"gateway": "172.18.0.5"}
+    monkeypatch.setattr(
+        "fetchly.gateway.bootstrap.socket.gethostbyname",
+        addresses.__getitem__,
+    )
+    bot = WebhookBot()
+
+    asyncio.run(
+        register_webhook(
+            bot,
+            "http://gateway:18080/webhook",
+            "webhook-secret",
+            ["message", "my_chat_member"],
+        )
+    )
+
+    assert bot.webhooks == [
+        {
+            "url": "http://gateway:18080/webhook",
+            "secret_token": "webhook-secret",
+            "allowed_updates": ["message", "my_chat_member"],
+            "ip_address": "172.18.0.5",
+        }
+    ]
