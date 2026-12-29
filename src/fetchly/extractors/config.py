@@ -97,16 +97,6 @@ class ExtractorsSettings(BaseSettings):
     )
 
     # yt-dlp
-    ytdlp_extractors: str = Field(
-        default=(
-            r"tiktok.*,vm\.tiktok,instagram.*,youtube.*,twitter.*,reddit,"
-            r"facebook.*"
-        ),
-        description=(
-            'yt-dlp extractors that are loaded, without "generic", so a post'
-            " cannot hand the tool off to another site"
-        ),
-    )
     ytdlp_meta_file: str = Field(
         default="meta.jsonl",
         min_length=1,
@@ -132,13 +122,6 @@ class ExtractorsSettings(BaseSettings):
         description=(
             "Bit of the gallery-dl exit status that means an authentication"
             " or authorization error"
-        ),
-    )
-    gallery_dl_modules: str = Field(
-        default="tiktok,instagram,twitter,reddit,facebook",
-        description=(
-            "gallery-dl extractor modules that are loaded, so a post cannot"
-            " hand the tool off to another site"
         ),
     )
 

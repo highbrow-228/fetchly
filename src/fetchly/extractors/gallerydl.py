@@ -28,6 +28,7 @@ from fetchly.extractors.probe import probe_video
 from fetchly.extractors.process import run_process
 from fetchly.extractors.workspace import Workspace
 from fetchly.links import detect_platform
+from fetchly.platforms.registry import PROFILES
 
 
 class GalleryDlExtractor:
@@ -40,7 +41,12 @@ class GalleryDlExtractor:
         self._workspace = workspace
 
     def supports(self, url: str) -> bool:
-        return detect_platform(url) not in (None, Platform.YOUTUBE)
+        platform = detect_platform(url)
+
+        return (
+            platform is not None
+            and PROFILES[platform].gallery_dl_module is not None
+        )
 
     async def extract(self, url: str) -> MediaResult:
         platform = detect_platform(url)
@@ -100,12 +106,19 @@ class GalleryDlExtractor:
         self, url: str, platform: Platform, workdir: Path
     ) -> list[str]:
         options = self._options
+        # Only these are loaded, so a post cannot hand the tool off to
+        # another site
+        modules = ",".join(
+            profile.gallery_dl_module
+            for profile in PROFILES.values()
+            if profile.gallery_dl_module
+        )
 
         command = [
             sys.executable, "-m", "gallery_dl",
             "--config-ignore",
             "--option",
-            f"extractor.modules={extractors_settings.gallery_dl_modules}",
+            f"extractor.modules={modules}",
             "--directory", str(workdir),
             # One more than the limit, for the sound of a slideshow
             "--range", f"1-{options.max_items + 1}",

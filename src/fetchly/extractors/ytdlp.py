@@ -23,6 +23,7 @@ from fetchly.extractors.options import failure
 from fetchly.extractors.process import run_process
 from fetchly.extractors.workspace import Workspace
 from fetchly.links import detect_platform
+from fetchly.platforms.registry import PROFILES
 
 
 class YtDlpExtractor:
@@ -63,11 +64,18 @@ class YtDlpExtractor:
         self, url: str, platform: Platform, workdir: Path
     ) -> list[str]:
         options = self._options
+        # Without "generic", so a post cannot hand the tool off to another
+        # site
+        extractors = ",".join(
+            name
+            for profile in PROFILES.values()
+            for name in profile.ytdlp_extractors
+        )
 
         command = [
             sys.executable, "-m", "yt_dlp",
             "--ignore-config", "--no-warnings", "--no-progress",
-            "--use-extractors", extractors_settings.ytdlp_extractors,
+            "--use-extractors", extractors,
             "--no-playlist", "--playlist-items", f"1:{options.max_items}",
             "--paths", str(workdir), "--output", "%(autonumber)s.%(ext)s",
             "--format-sort",
