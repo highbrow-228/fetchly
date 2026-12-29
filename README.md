@@ -66,6 +66,53 @@ webhook на локальному сервері. Після `logOut` Telegram �
 | `make lint`    | `isort --check-only`, `black --check`, `ruff check`, `mypy` (потрібен [uv](https://docs.astral.sh/uv/)) |
 | `make format`  | `isort` і `black` для `src` і `tests`          |
 | `make test`    | юніт-тести                                     |
+| `make deploy TAG=sha-…`   | запустити опубліковані образи, див. [Деплой і відкат](#деплой-і-відкат) |
+| `make rollback TAG=sha-…` | повернути попередні образи без відкату міграцій |
+
+### Деплой і відкат
+
+`make up` збирає образи на місці. Інший шлях – запускати ті, що зібрав GitHub:
+після успішних перевірок кожного коміту в `main` workflow `release.yml` публікує
+`fetchly-app` і `fetchly-bot-api` у GHCR з тегом `sha-<перші 7 символів коміту>`,
+для amd64 і arm64. З pull request нічого не публікується.
+
+```sh
+docker login ghcr.io          # один раз, якщо пакети приватні
+make deploy TAG=sha-1a2b3c4
+```
+
+`make deploy` іде кроками і зупиняється на першому невдалому:
+
+1. Завантажує обидва образи.
+2. Звіряє `SHARED_DIR`: шлях спільної теки вшито в образ під час збірки
+   (`/var/lib/fetchly/shared`). Якщо в `.env` інший, образ із GHCR не підійде:
+   приберіть `SHARED_DIR` з `.env` або збирайте на місці через `make up`.
+3. Робить `pg_dump` у `backups/` і перевіряє, що дамп не порожній і містить дані
+   таблиць.
+4. Застосовує міграції.
+5. Перезапускає сервіси, зберігаючи число реплік воркера.
+6. Чекає, поки `/readyz` gateway і кожного воркера відповість 200, до
+   `DEPLOY_READY_WAIT_SECONDS` (300).
+
+До кроку 4 нічого не змінюється. Якщо впав крок 4, 5 чи 6, скрипт друкує готову
+команду відкату з попереднім тегом:
+
+```sh
+make rollback TAG=sha-0f9e8d7
+```
+
+Відкат повертає попередні образи і чекає `/readyz`. Міграцій він не відкочує,
+тому кожна міграція має працювати з кодом попередньої версії: нову колонку
+спершу додають, а старою перестають користуватись лише в наступному релізі.
+Якщо базу все ж треба повернути, дамп із кроку 3 відновлюється через
+`pg_restore`.
+
+Образи беруться з `ghcr.io/highbrow-228/`. Інший реєстр:
+`make deploy TAG=… IMAGE_PREFIX=registry.example.com/team/`. Повернутись до
+образів, зібраних на місці: `make rollback TAG=latest IMAGE_PREFIX=`.
+
+Автоматичного деплою немає: GitHub лише публікує образи, а `make deploy`
+запускає людина на сервері.
 
 ### Команди бота
 
@@ -247,9 +294,12 @@ FETCHLY_TEST_REDIS_PORT=16379 FETCHLY_TEST_POSTGRES_PORT=15432 \
 docker stop fetchly-it-redis fetchly-it-postgres
 ```
 
-GitHub Actions на кожен pull request і на кожен push у `main` запускає три
-окремі перевірки: лінт з юніт-тестами, інтеграційні тести і збірку обох
-Docker-образів без публікації (`.github/workflows/checks.yml`).
+GitHub Actions на кожен pull request і на кожен push у `main` запускає окремі
+перевірки: лінт з юніт-тестами, інтеграційні тести, збірку обох Docker-образів
+без публікації і пошук відомих вразливостей у залежностях з `uv.lock`
+(`.github/workflows/checks.yml`). Остання поки лише попереджає і merge не
+блокує. Dependabot раз на тиждень пропонує оновлення пакетів Python, GitHub
+Actions і базових образів, по одному pull request на кожну групу.
 
 Структура пакета: `src/fetchly/` (`gateway`, `worker`, `queue`, `extractors`, `cache`,
 `ratelimit`, `db`, `links`, `telemetry`).
