@@ -1,6 +1,6 @@
 # Application image for gateway, worker and migrate
 # Builds on amd64 and arm64
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 # Exact versions, so the same commit builds the same image
 # Dependabot proposes the newer ones
