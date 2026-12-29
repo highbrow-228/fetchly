@@ -86,7 +86,7 @@ def _author(platform: Platform, entry: dict[str, Any]) -> str:
         or entry.get("uploader_id")
     )
     if not name:
-        return extractors_settings.ytdlp_missing_value
+        return _missing()
 
     url = (
         entry.get("uploader_url")
@@ -120,14 +120,14 @@ def _date(upload_date: Any) -> str:
         or len(upload_date) != 8
         # yt-dlp gives the date as YYYYMMDD
     ):
-        return extractors_settings.ytdlp_missing_value
+        return _missing()
 
     return f"{upload_date[6:]}.{upload_date[4:6]}.{upload_date[:4]}"
 
 
 def _views(count: Any) -> str:
     if not isinstance(count, int):
-        return extractors_settings.ytdlp_missing_value
+        return _missing()
 
     return f"{count:,}".replace(",", " ")
 
@@ -135,7 +135,7 @@ def _views(count: Any) -> str:
 def _track(entry: dict[str, Any]) -> str:
     track, artist = entry.get("track"), entry.get("artist")
     if not track:
-        return extractors_settings.ytdlp_missing_value
+        return _missing()
 
     label = escape(f"{track} — {artist}" if artist else str(track))
 
@@ -159,8 +159,9 @@ def _tiktok_music_url(music: dict[str, Any]) -> Optional[str]:
 
 
 def _text(value: Any) -> str:
-    return (
-        escape(str(value))
-        if value
-        else extractors_settings.ytdlp_missing_value
-    )
+    return escape(str(value)) if value else _missing()
+
+
+def _missing() -> str:
+    # The caption is sent as HTML and the value comes from the settings
+    return escape(extractors_settings.ytdlp_missing_value)

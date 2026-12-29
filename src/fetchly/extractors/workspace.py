@@ -64,8 +64,14 @@ class Workspace:
         return target
 
     def _purge(self, older_than: float) -> None:
-        for workdir in self._root.glob(
-            extractors_settings.workdir_prefix + "*"
-        ):
-            if workdir.stat().st_mtime < older_than:
+        # The first job creates the root
+        if not self._root.is_dir():
+            return
+
+        # Not glob: the prefix comes from the settings and is literal text
+        for workdir in self._root.iterdir():
+            if (
+                workdir.name.startswith(extractors_settings.workdir_prefix)
+                and workdir.stat().st_mtime < older_than
+            ):
                 shutil.rmtree(workdir, ignore_errors=True)
