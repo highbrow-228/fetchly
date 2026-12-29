@@ -19,6 +19,14 @@ class QueueSettings(BaseSettings):
         min_length=1,
         description="Redis stream with the jobs that were given up on",
     )
+    dead_max_length: int = Field(
+        default=1000,
+        ge=1,
+        description=(
+            "About how many given-up jobs the dead stream keeps; older ones"
+            " are dropped for good, they hold links and chat ids"
+        ),
+    )
     group: str = Field(
         default="workers",
         min_length=1,

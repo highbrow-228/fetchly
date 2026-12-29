@@ -8,9 +8,11 @@ from typing import Any, Optional
 
 # Third-party imports
 import pytest
+from pydantic import ValidationError
 
 # Local imports
 from fetchly.links.enums import Platform
+from fetchly.queue.config import QueueSettings
 from fetchly.queue.models import Delivery, Job
 from fetchly.queue.streams import JobQueue
 
@@ -34,8 +36,16 @@ class FakePipeline:
     ) -> None:
         return None
 
-    def xadd(self, stream: str, fields: dict[str, str]) -> None:
-        self._queued.append(("xadd", stream, fields))
+    def xadd(
+        self,
+        stream: str,
+        fields: dict[str, str],
+        maxlen: Optional[int] = None,
+        approximate: bool = True,
+    ) -> None:
+        # Without maxlen Redis trims nothing
+        trim = () if maxlen is None else (maxlen, approximate)
+        self._queued.append(("xadd", stream, fields, *trim))
 
     def zadd(self, key: str, mapping: dict[str, float]) -> None:
         self._queued.append(("zadd", key, mapping))
@@ -233,3 +243,90 @@ def test_jobs_of_a_message_are_added_in_order_in_one_transaction() -> None:
             ("xadd", "fetchly:jobs", {**fields, "id": "job-2"}),
         ]
     ]
+
+
+class RedisWithOneEntry(FakeRedis):
+    """Has one new entry in the stream and nothing abandoned."""
+
+    def __init__(self, entry_id: str, fields: dict[str, str]) -> None:
+        super().__init__()
+        self._entry = (entry_id, fields)
+
+    def register_script(self, script: str) -> Any:
+        async def promote(keys: list[str], args: list[float]) -> int:
+            return 0
+
+        return promote
+
+    async def xautoclaim(self, *_: Any, **__: Any) -> list[Any]:
+        return ["0-0", [], []]
+
+    async def xreadgroup(self, *_: Any, **__: Any) -> list[Any]:
+        return [["fetchly:jobs", [self._entry]]]
+
+
+def test_buried_job_goes_to_the_dead_stream_of_limited_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "fetchly.queue.streams.queue_settings",
+        QueueSettings(dead_max_length=50),
+    )
+    redis = FakeRedis()
+    queue = JobQueue(redis, "worker-1", claim_idle_ms=60_000, block_ms=5_000)
+    job = Job(
+        chat_id=-1001,
+        chat_type="supergroup",
+        message_id=7,
+        platform=Platform.TIKTOK,
+        url=_URL,
+        id="job-1",
+        queued_at=990.5,
+    )
+
+    asyncio.run(queue.bury(Delivery(id="5-0", job=job, deliveries=1)))
+
+    fields = {
+        "chat_id": "-1001",
+        "chat_type": "supergroup",
+        "message_id": "7",
+        "platform": "tiktok",
+        "url": _URL,
+        "attempt": "1",
+        "id": "job-1",
+        "queued_at": "990.5",
+    }
+    # True: trimmed about to the limit, MAXLEN ~
+    assert redis.transactions == [
+        [
+            ("xadd", "fetchly:jobs:dead", fields, 50, True),
+            ("xack", "fetchly:jobs", "workers", "5-0"),
+            ("xdel", "fetchly:jobs", "5-0"),
+        ]
+    ]
+
+
+def test_entry_that_is_not_a_job_goes_to_the_dead_stream_of_limited_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "fetchly.queue.streams.queue_settings",
+        QueueSettings(dead_max_length=50),
+    )
+    redis = RedisWithOneEntry("5-0", {"url": _URL})
+    queue = JobQueue(redis, "worker-1", claim_idle_ms=60_000, block_ms=5_000)
+
+    assert asyncio.run(queue.next()) is None
+
+    assert redis.transactions == [
+        [
+            ("xadd", "fetchly:jobs:dead", {"url": _URL}, 50, True),
+            ("xack", "fetchly:jobs", "workers", "5-0"),
+            ("xdel", "fetchly:jobs", "5-0"),
+        ]
+    ]
+
+
+def test_dead_stream_of_zero_length_is_refused() -> None:
+    with pytest.raises(ValidationError, match="dead_max_length"):
+        QueueSettings(dead_max_length=0)

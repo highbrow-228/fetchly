@@ -111,9 +111,7 @@ class JobQueue:
             await pipe.execute()
 
     async def bury(self, delivery: Delivery) -> None:
-        await self._move(
-            delivery.id, queue_settings.dead_stream, delivery.job.to_fields()
-        )
+        await self._move_to_dead(delivery.id, delivery.job.to_fields())
 
     async def length(self) -> int:
         return int(await self._redis.xlen(queue_settings.stream)) + int(
@@ -123,14 +121,20 @@ class JobQueue:
     async def dead_length(self) -> int:
         return await self._redis.xlen(queue_settings.dead_stream)
 
-    async def _move(
-        self, entry_id: str, stream: str, fields: dict[Any, Any]
+    async def _move_to_dead(
+        self, entry_id: str, fields: dict[Any, Any]
     ) -> None:
-        """Add the fields to `stream` and remove the original entry,
-        atomically.
+        """Add the fields to the dead stream and remove the original entry,
+        atomically. The oldest dead entries make room for the new one.
         """
         async with self._redis.pipeline(transaction=True) as pipe:
-            pipe.xadd(stream, fields)
+            # About, not exactly: Redis trims whole nodes, which is cheap
+            pipe.xadd(
+                queue_settings.dead_stream,
+                fields,
+                maxlen=queue_settings.dead_max_length,
+                approximate=True,
+            )
             pipe.xack(queue_settings.stream, queue_settings.group, entry_id)
             pipe.xdel(queue_settings.stream, entry_id)
             await pipe.execute()
@@ -193,7 +197,7 @@ class JobQueue:
         try:
             return Job.from_fields(fields)
         except (KeyError, ValueError):
-            await self._move(entry_id, queue_settings.dead_stream, fields)
+            await self._move_to_dead(entry_id, fields)
             return None
 
     async def _deliveries(self, entry_id: str) -> int:

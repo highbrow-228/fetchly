@@ -259,3 +259,34 @@ def test_reaction_is_due_when_the_last_link_of_a_message_is_done(
 
     # Still one link in work, then done with a failure among them
     assert asyncio.run(scenario()) == [None, True]
+
+
+def test_dead_stream_drops_its_oldest_entries_past_the_limit(
+    make_redis: Callable[[], Redis], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "fetchly.queue.streams.queue_settings.dead_max_length", 10
+    )
+
+    async def scenario() -> tuple[int, int]:
+        redis = make_redis()
+        queue = _queue(redis, "worker-1")
+
+        try:
+            await queue.ensure_group()
+            await queue.enqueue_many([_job(number) for number in range(300)])
+
+            for _ in range(300):
+                delivery = await queue.next()
+                assert delivery is not None
+                await queue.bury(delivery)
+
+            return await queue.length(), await queue.dead_length()
+        finally:
+            await redis.aclose()
+
+    waiting, dead = asyncio.run(scenario())
+
+    assert waiting == 0
+    # Redis trims by whole nodes of 100 entries, so not down to 10 exactly
+    assert 10 <= dead <= 110
