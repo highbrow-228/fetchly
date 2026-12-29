@@ -12,20 +12,28 @@ class RatelimitSettings(BaseSettings):
     # Intake
     intake_window_seconds: int = Field(
         default=60,
-        description="Seconds over which the links of one chat are counted",
+        gt=0,
+        description=(
+            "Seconds over which the links of one user and of one chat are"
+            " counted; the per-minute limits are scaled to it"
+        ),
     )
 
     # Send
     send_chat_window_seconds: int = Field(
         default=60,
+        gt=0,
         description=(
-            "Seconds over which the messages sent to one chat are counted"
+            "Seconds over which the messages sent to one chat are counted;"
+            " the per-minute limit is scaled to it"
         ),
     )
     send_global_window_seconds: int = Field(
         default=1,
+        gt=0,
         description=(
-            "Seconds over which the messages sent to all chats are counted"
+            "Seconds over which the messages sent to all chats are counted;"
+            " the per-second limit is scaled to it"
         ),
     )
 

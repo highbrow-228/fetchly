@@ -11,10 +11,12 @@ class MaterialsSettings(BaseSettings):
 
     instagram_story_path: str = Field(
         default="/stories/",
+        min_length=1,
         description="Start of the path of an Instagram story link",
     )
     slideshow_timeout_seconds: int = Field(
         default=120,
+        gt=0,
         description=(
             "Longest one ffmpeg step of a slideshow may take, in seconds;"
             " past it the photos are sent as they are"

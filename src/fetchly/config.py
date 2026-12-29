@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     )
     webhook_path: str = Field(
         default="/webhook",
+        pattern=r"^/",
         description="Path of the gateway Telegram sends the updates to",
     )
     admin_token: str = Field(
@@ -117,6 +118,7 @@ class Settings(BaseSettings):
     redis_password: str = Field(description="Redis password")
     redis_socket_timeout_margin_seconds: int = Field(
         default=5,
+        ge=0,
         description=(
             "Seconds the Redis socket waits longer than the blocking queue"
             " read; the read must end on the server first, otherwise the"

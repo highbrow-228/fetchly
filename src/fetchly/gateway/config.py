@@ -18,6 +18,7 @@ class GatewaySettings(BaseSettings):
     # Access
     presence_ttl_seconds: int = Field(
         default=600,
+        gt=0,
         description=(
             'Seconds the answer "is a trusted user in this chat" is'
             " remembered"
@@ -34,12 +35,13 @@ class GatewaySettings(BaseSettings):
 
     # Commands
     stats_window_hours: int = Field(
-        default=24, description="Hours the /stats command reports on"
+        default=24, gt=0, description="Hours the /stats command reports on"
     )
 
     # Bootstrap
     logout_marker: str = Field(
         default="fetchly:cloud-logout-done",
+        min_length=1,
         description=(
             "Redis key that says the bot has logged out of the cloud Bot API"
         ),

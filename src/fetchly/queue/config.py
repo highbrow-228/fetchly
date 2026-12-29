@@ -10,18 +10,23 @@ class QueueSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="QUEUE_")
 
     stream: str = Field(
-        default="fetchly:jobs", description="Redis stream with the jobs"
+        default="fetchly:jobs",
+        min_length=1,
+        description="Redis stream with the jobs",
     )
     dead_stream: str = Field(
         default="fetchly:jobs:dead",
+        min_length=1,
         description="Redis stream with the jobs that were given up on",
     )
     group: str = Field(
         default="workers",
+        min_length=1,
         description="Consumer group the workers read the stream as",
     )
     delayed: str = Field(
         default="fetchly:jobs:delayed",
+        min_length=1,
         description=(
             "Redis sorted set with the jobs waiting for their next try:"
             ' "<entry id>|<fields as JSON>" by due time'

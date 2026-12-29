@@ -1,5 +1,5 @@
 # Third-party imports
-from pydantic import Field
+from pydantic import Field, NonNegativeInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,8 +9,9 @@ class WorkerSettings(BaseSettings):
     # Reading the file here would happen on import, in every test
     model_config = SettingsConfigDict(env_prefix="WORKER_")
 
-    retry_delays_seconds: tuple[int, ...] = Field(
+    retry_delays_seconds: tuple[NonNegativeInt, ...] = Field(
         default=(10, 60, 300),
+        min_length=1,
         description=(
             "Seconds a failed job waits before its 2nd, 3rd and 4th try; the"
             " last value repeats for later tries. What a platform refuses"
@@ -25,7 +26,10 @@ class WorkerSettings(BaseSettings):
         ),
     )
     telegram_album_size: int = Field(
-        default=10, description="Most files Telegram takes in one album"
+        default=10,
+        ge=1,
+        le=10,
+        description="Most files Telegram takes in one album",
     )
     failure_reaction: str = Field(
         default="🤷",
@@ -33,6 +37,7 @@ class WorkerSettings(BaseSettings):
     )
     login_streak: int = Field(
         default=3,
+        ge=1,
         description=(
             "Login refusals in a row after which the owner is told the"
             " cookies are dead; private posts need a login too, so one"

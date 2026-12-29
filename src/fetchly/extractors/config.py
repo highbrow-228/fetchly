@@ -92,6 +92,7 @@ class ExtractorsSettings(BaseSettings):
     )
     error_detail_limit: int = Field(
         default=300,
+        ge=1,
         description="Longest error text kept for the log, in characters",
     )
 
@@ -108,6 +109,7 @@ class ExtractorsSettings(BaseSettings):
     )
     ytdlp_meta_file: str = Field(
         default="meta.jsonl",
+        min_length=1,
         description="File in the workdir yt-dlp prints the metadata to",
     )
     ytdlp_meta_template: str = Field(
@@ -126,6 +128,7 @@ class ExtractorsSettings(BaseSettings):
     # gallery-dl
     gallery_dl_exit_auth: int = Field(
         default=16,
+        ge=1,
         description=(
             "Bit of the gallery-dl exit status that means an authentication"
             " or authorization error"
@@ -141,13 +144,16 @@ class ExtractorsSettings(BaseSettings):
 
     # Slideshow
     slide_seconds: int = Field(
-        default=3, description="Seconds each photo stays on screen"
+        default=3, gt=0, description="Seconds each photo stays on screen"
     )
     slideshow_fps: int = Field(
-        default=25, description="Frames per second of the slideshow video"
+        default=25,
+        gt=0,
+        description="Frames per second of the slideshow video",
     )
     slideshow_max_side: int = Field(
         default=1280,
+        ge=2,
         description=(
             "Longest side of the slideshow video in pixels; stills gain"
             " nothing from more"
@@ -155,10 +161,12 @@ class ExtractorsSettings(BaseSettings):
     )
     slideshow_file_name: str = Field(
         default="slideshow.mp4",
+        min_length=1,
         description="File name of the finished slideshow in the workdir",
     )
     slideshow_round_file_name: str = Field(
         default="round.mp4",
+        min_length=1,
         description=(
             "File name of one silent round of the photos, deleted once the"
             " slideshow is built"
@@ -168,6 +176,7 @@ class ExtractorsSettings(BaseSettings):
     # Workspace
     workdir_prefix: str = Field(
         default="job-",
+        min_length=1,
         description="Start of the name of the temporary directory of a job",
     )
 
