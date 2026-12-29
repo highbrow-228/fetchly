@@ -18,8 +18,9 @@ _URL = "https://www.tiktok.com/@user/video/7412345678901234567"
 
 
 class FakePipeline:
-    def __init__(self, redis: "FakeRedis") -> None:
+    def __init__(self, redis: "FakeRedis", transaction: bool) -> None:
         self._redis = redis
+        self._transaction = transaction
         self._queued: list[tuple[Any, ...]] = []
 
     async def __aenter__(self) -> "FakePipeline":
@@ -33,6 +34,9 @@ class FakePipeline:
     ) -> None:
         return None
 
+    def xadd(self, stream: str, fields: dict[str, str]) -> None:
+        self._queued.append(("xadd", stream, fields))
+
     def zadd(self, key: str, mapping: dict[str, float]) -> None:
         self._queued.append(("zadd", key, mapping))
 
@@ -45,17 +49,20 @@ class FakePipeline:
     async def execute(self) -> None:
         # Nothing reaches Redis before the pipeline is executed
         self._redis.commands.extend(self._queued)
+        if self._transaction:
+            self._redis.transactions.append(self._queued)
 
 
 class FakeRedis:
     def __init__(self) -> None:
         self.commands: list[tuple[Any, ...]] = []
+        self.transactions: list[list[tuple[Any, ...]]] = []
 
     def register_script(self, script: str) -> None:
         return None
 
     def pipeline(self, transaction: bool) -> FakePipeline:
-        return FakePipeline(self)
+        return FakePipeline(self, transaction)
 
 
 def test_retry_schedules_the_next_attempt_and_frees_the_stream_entry(
@@ -191,3 +198,38 @@ def test_new_job_knows_when_it_was_queued() -> None:
     )
 
     assert before <= float(job.to_fields()["queued_at"]) <= time.time()
+
+
+def test_jobs_of_a_message_are_added_in_order_in_one_transaction() -> None:
+    redis = FakeRedis()
+    queue = JobQueue(redis, "gateway", claim_idle_ms=60_000, block_ms=5_000)
+    jobs = [
+        Job(
+            chat_id=-1001,
+            chat_type="supergroup",
+            message_id=7,
+            platform=Platform.TIKTOK,
+            url=_URL,
+            id=job_id,
+            queued_at=990.5,
+        )
+        for job_id in ("job-1", "job-2")
+    ]
+    fields = {
+        "chat_id": "-1001",
+        "chat_type": "supergroup",
+        "message_id": "7",
+        "platform": "tiktok",
+        "url": _URL,
+        "attempt": "1",
+        "queued_at": "990.5",
+    }
+
+    asyncio.run(queue.enqueue_many(jobs))
+
+    assert redis.transactions == [
+        [
+            ("xadd", "fetchly:jobs", {**fields, "id": "job-1"}),
+            ("xadd", "fetchly:jobs", {**fields, "id": "job-2"}),
+        ]
+    ]

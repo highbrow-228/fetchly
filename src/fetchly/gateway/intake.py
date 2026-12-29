@@ -5,6 +5,7 @@ import contextlib
 import structlog
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message, ReactionTypeEmoji
+from redis.exceptions import RedisError
 
 # Local imports
 from fetchly.gateway.access import ChatAccess
@@ -70,27 +71,51 @@ class LinkIntake:
         return scope is None
 
     async def _enqueue(self, message: Message, links: list[Link]) -> None:
-        await self._tracker.begin(
-            message.chat.id, message.message_id, len(links)
-        )
-
-        for link in links:
-            job = Job(
+        jobs = [
+            Job(
                 chat_id=message.chat.id,
                 chat_type=message.chat.type,
                 message_id=message.message_id,
                 platform=link.platform,
                 url=link.url,
             )
+            for link in links
+        ]
 
-            await self._queue.enqueue(job)
+        try:
+            await self._tracker.begin(
+                message.chat.id, message.message_id, len(jobs)
+            )
+            await self._queue.enqueue_many(jobs)
+        except RedisError as error:
+            log.error(
+                "enqueue_failed",
+                chat_id=message.chat.id,
+                links=len(jobs),
+                error=type(error).__name__,
+            )
+            await self._take_back(message)
+
+            return
+
+        for job in jobs:
             log.info(
                 "link_queued",
                 job_id=job.id,
                 chat_id=job.chat_id,
-                platform=link.platform.value,
+                platform=job.platform.value,
             )
-            self._metrics.enqueued.labels(link.platform.value).inc()
+            self._metrics.enqueued.labels(job.platform.value).inc()
+
+    async def _take_back(self, message: Message) -> None:
+        """Undo the promise made to the chat: no job will answer it."""
+        # Redis has just failed and may fail again
+        # the count then expires on its own
+        with contextlib.suppress(RedisError):
+            await self._tracker.forget(message.chat.id, message.message_id)
+
+        with contextlib.suppress(TelegramAPIError):
+            await message.react([])
 
 
 def _from_other_bot(message: Message) -> bool:

@@ -1,6 +1,7 @@
 # Standard library imports
 import json
 import time
+from collections.abc import Sequence
 from typing import Any, Optional
 
 # Third-party imports
@@ -54,8 +55,13 @@ class JobQueue:
             if "BUSYGROUP" not in str(error):
                 raise
 
-    async def enqueue(self, job: Job) -> None:
-        await self._redis.xadd(queue_settings.stream, job.to_fields())
+    async def enqueue_many(self, jobs: Sequence[Job]) -> None:
+        """Queue the jobs, all or none."""
+        async with self._redis.pipeline(transaction=True) as pipe:
+            for job in jobs:
+                pipe.xadd(queue_settings.stream, job.to_fields())
+
+            await pipe.execute()
 
     async def next(self) -> Optional[Delivery]:
         """Take an abandoned job if there is one, else wait for a new one."""
