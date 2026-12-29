@@ -1,5 +1,4 @@
 # Standard library imports
-import contextlib
 from collections.abc import Awaitable
 
 # Third-party imports
@@ -96,9 +95,15 @@ class Reporter:
                 ReactionTypeEmoji(emoji=worker_settings.failure_reaction)
             )
 
-        with contextlib.suppress(TelegramAPIError):
+        try:
             await self._bot.set_message_reaction(
                 job.chat_id, job.message_id, reaction=reaction
+            )
+        except TelegramAPIError as error:
+            log.warning(
+                "reaction_failed",
+                chat_id=job.chat_id,
+                error=type(error).__name__,
             )
 
     async def _explain(self, job: Job, outcome: Outcome) -> None:
@@ -113,7 +118,7 @@ class Reporter:
         if outcome.detail:
             text += f"\n\nПричина:\n{outcome.detail}"
 
-        with contextlib.suppress(TelegramAPIError):
+        try:
             await self._bot.send_message(
                 job.chat_id,
                 text,
@@ -121,6 +126,12 @@ class Reporter:
                 reply_parameters=ReplyParameters(
                     message_id=job.message_id, allow_sending_without_reply=True
                 ),
+            )
+        except TelegramAPIError as error:
+            log.warning(
+                "explanation_failed",
+                chat_id=job.chat_id,
+                error=type(error).__name__,
             )
 
     async def _watch_login(self, job: Job, outcome: Outcome) -> None:

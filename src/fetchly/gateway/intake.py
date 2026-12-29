@@ -4,7 +4,7 @@ import contextlib
 # Third-party imports
 import structlog
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import Message, ReactionTypeEmoji
+from aiogram.types import Message, ReactionTypeEmoji, ReactionTypeUnion
 from redis.exceptions import RedisError
 
 # Local imports
@@ -56,12 +56,24 @@ class LinkIntake:
         if not accepted:
             return
 
-        with contextlib.suppress(TelegramAPIError):
-            await message.react(
-                [ReactionTypeEmoji(emoji=gateway_settings.accepted_reaction)]
-            )
-
+        await self._react(
+            message,
+            [ReactionTypeEmoji(emoji=gateway_settings.accepted_reaction)],
+        )
         await self._enqueue(message, accepted)
+
+    async def _react(
+        self, message: Message, reaction: list[ReactionTypeUnion]
+    ) -> None:
+        # The reaction is a courtesy, the link is handled without it
+        try:
+            await message.react(reaction)
+        except TelegramAPIError as error:
+            log.warning(
+                "reaction_failed",
+                chat_id=message.chat.id,
+                error=type(error).__name__,
+            )
 
     async def _within_limits(self, user_id: int, chat_id: int) -> bool:
         scope = await self._limiter.exceeded(user_id, chat_id)
@@ -114,8 +126,7 @@ class LinkIntake:
         with contextlib.suppress(RedisError):
             await self._tracker.forget(message.chat.id, message.message_id)
 
-        with contextlib.suppress(TelegramAPIError):
-            await message.react([])
+        await self._react(message, [])
 
 
 def _from_other_bot(message: Message) -> bool:
