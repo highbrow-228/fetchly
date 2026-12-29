@@ -48,7 +48,7 @@ class FakeTools:
         self.commands: list[list[str]] = []
 
     async def run_process(
-        self, command: list[str], timeout_seconds: float
+        self, command: list[str], timeout_seconds: float, tool: str = ""
     ) -> ProcessOutput:
         self.commands.append(command)
 

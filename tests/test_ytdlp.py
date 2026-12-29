@@ -26,7 +26,7 @@ def _extractor(
     """An extractor whose yt-dlp run leaves the given entries behind."""
 
     async def run_process(
-        command: list[str], timeout_seconds: float
+        command: list[str], timeout_seconds: float, tool: str = ""
     ) -> ProcessOutput:
         workdir = Path(command[command.index("--paths") + 1])
         lines = []

@@ -47,7 +47,11 @@ class YtDlpExtractor:
 
         try:
             command = await self._command(url, platform, workdir)
-            output = await run_process(command, self._options.timeout_seconds)
+            output = await run_process(
+                command,
+                self._options.timeout_seconds,
+                tool=self.name,
+            )
             entries = _read_meta(workdir / extractors_settings.ytdlp_meta_file)
             self._check(output, entries)
 
