@@ -11,7 +11,7 @@ x-logging: &logging
     max-file: "5"
 
 # `make up` builds and runs fetchly-app:latest, as both variables are empty
-# `make deploy` sets them to run an image published by the release workflow
+# `make release` sets them to run an image published by the release workflow
 x-app: &app
   image: ${IMAGE_PREFIX:-}fetchly-app:${IMAGE_TAG:-latest}
   logging: *logging

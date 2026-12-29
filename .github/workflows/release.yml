@@ -66,7 +66,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          # The path is baked into the image, `make deploy` refuses a host
+          # The path is baked into the image, `make release` refuses a host
           # whose SHARED_DIR differs
           build-args: SHARED_DIR=/var/lib/fetchly/shared
           push: true

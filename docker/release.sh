@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs a published version of the stack on this host
 #
-#   docker/release.sh deploy <tag>     back up, migrate, restart, wait
+#   docker/release.sh release <tag>    back up, migrate, restart, wait
 #   docker/release.sh rollback <tag>   restart on an earlier image, no more
 #
 # The images are <IMAGE_PREFIX>fetchly-app:<tag> and
@@ -48,14 +48,14 @@ report() {
     echo "FAILED at: $step" >&2
     if [ "$changed" = no ]; then
         echo "Nothing was changed, the services run as before" >&2
-    elif [ "$mode" = deploy ] && [ -n "$previous" ]; then
+    elif [ "$mode" = release ] && [ -n "$previous" ]; then
         # fetchly-app or fetchly-app:latest is the image built by make up
         name=${previous##*/}
         case $name in
             *:*) old_tag=${name##*:} ;;
             *) old_tag=latest ;;
         esac
-        echo "Roll back with: make rollback TAG=$old_tag IMAGE_PREFIX=${previous%fetchly-app*}" >&2
+        echo "Roll back with: make rollback VERSION=$old_tag IMAGE_PREFIX=${previous%fetchly-app*}" >&2
         echo "The database stays migrated; $dump holds it as it was" >&2
     fi
 }
@@ -118,14 +118,14 @@ restart() {
 }
 
 case $mode in
-    deploy | rollback) ;;
+    release | rollback) ;;
     *)
-        echo "usage: $0 deploy|rollback <tag>" >&2
+        echo "usage: $0 release|rollback <tag>" >&2
         exit 2
         ;;
 esac
 if [ -z "$tag" ]; then
-    echo "TAG is not set: make $mode TAG=sha-..." >&2
+    echo "VERSION is not set: make $mode VERSION=v1.2.0" >&2
     exit 2
 fi
 
@@ -156,7 +156,7 @@ else
     docker compose pull gateway bot-api
 fi
 
-if [ "$mode" = deploy ]; then
+if [ "$mode" = release ]; then
     begin "compare SHARED_DIR with the image"
     wanted=$(setting SHARED_DIR /var/lib/fetchly/shared)
     baked=$(docker image inspect --format '{{ index .Config.Labels "fetchly.shared-dir" }}' "$app")

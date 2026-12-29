@@ -1,0 +1,74 @@
+name: version
+
+# A tag such as v1.2.0 names the images of its commit, nothing is built
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions: {}
+
+concurrency:
+  group: version-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  name-the-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      # v4.8.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Give the images of the commit the version tag
+        run: |
+          set -eu
+          # GHCR takes lower case only
+          prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/"
+          built="sha-${GITHUB_SHA::7}"
+          version="$GITHUB_REF_NAME"
+
+          problem=$(mktemp)
+          digest() {
+              docker buildx imagetools inspect "$1" \
+                  --format '{{.Manifest.Digest}}' 2>"$problem"
+          }
+
+          # Both are checked before either is tagged
+          # a version never names images of two different commits
+          for name in fetchly-app fetchly-bot-api; do
+              # Only a commit of main whose checks passed has images
+              if ! wanted=$(digest "$prefix$name:$built"); then
+                  cat "$problem" >&2
+                  echo "::error::$name:$built is not published." \
+                      "Wait for the release workflow of this commit," \
+                      "then run this job again"
+                  exit 1
+              fi
+              # A host that runs the version must not get other code
+              # under the same name after a tag was moved
+              if found=$(digest "$prefix$name:$version"); then
+                  if [ "$found" != "$wanted" ]; then
+                      echo "::error::$name:$version is published already" \
+                          "from another commit. Use a new version number"
+                      exit 1
+                  fi
+              # Only a missing tag is free to take
+              # after any other failure the version may still be there
+              elif ! grep -q "not found" "$problem"; then
+                  cat "$problem" >&2
+                  echo "::error::The registry did not say whether" \
+                      "$name:$version is published. Run this job again"
+                  exit 1
+              fi
+          done
+
+          for name in fetchly-app fetchly-bot-api; do
+              docker buildx imagetools create \
+                  --tag "$prefix$name:$version" "$prefix$name:$built"
+          done

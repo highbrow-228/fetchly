@@ -17,8 +17,9 @@ make test     # unit tests, no Docker
 Integration tests need throwaway Redis and Postgres, see "Розробка" in the
 README. They wipe both stores and refuse the ports of the running stack.
 
-`make up`, `make down`, `make deploy` and `make rollback` act on the running
-stack. Do not run them to try a change.
+`make up`, `make down`, `make release` and `make rollback` act on the running
+stack. Do not run them to try a change. `make packages` pushes a version tag
+to GitHub, only the user runs it.
 
 ## Layout
 

@@ -66,8 +66,9 @@ webhook на локальному сервері. Після `logOut` Telegram �
 | `make lint`    | `isort --check-only`, `black --check`, `ruff check`, `mypy` (потрібен [uv](https://docs.astral.sh/uv/)) |
 | `make format`  | `isort` і `black` для `src` і `tests`          |
 | `make test`    | юніт-тести                                     |
-| `make deploy TAG=sha-…`   | запустити опубліковані образи, див. [Деплой і відкат](#деплой-і-відкат) |
-| `make rollback TAG=sha-…` | повернути попередні образи без відкату міграцій |
+| `make packages VERSION=v1.2.0` | назвати версією образи останнього коміту `main`, див. [Деплой і відкат](#деплой-і-відкат) |
+| `make release VERSION=v1.2.0`  | запустити опубліковані образи цієї версії |
+| `make rollback VERSION=v1.1.0` | повернути попередні образи без відкату міграцій |
 
 ### Деплой і відкат
 
@@ -76,12 +77,27 @@ webhook на локальному сервері. Після `logOut` Telegram �
 `fetchly-app` і `fetchly-bot-api` у GHCR з тегом `sha-<перші 7 символів коміту>`,
 для amd64 і arm64. З pull request нічого не публікується.
 
+Далі два кроки: назвати образи версією і запустити її.
+
 ```sh
-docker login ghcr.io          # один раз, якщо пакети приватні
-make deploy TAG=sha-1a2b3c4
+make packages VERSION=v1.2.0
 ```
 
-`make deploy` іде кроками і зупиняється на першому невдалому:
+`make packages` ставить git-тег `v1.2.0` на останній коміт `main` у GitHub і
+надсилає його. Workflow `version.yml` дає вже опублікованим образам цього коміту
+ще й тег версії, нічого не збираючи. Якщо `release.yml` для коміту ще не
+завершився і образів `sha-…` немає, `version.yml` падає, і його досить запустити
+знову на GitHub. Версію, яку вже опубліковано з іншого коміту, він не
+перезаписує: беруть наступний номер.
+
+```sh
+docker login ghcr.io          # один раз, якщо пакети приватні
+make release VERSION=v1.2.0
+```
+
+Коміт без версії запускається за своїм тегом: `make release VERSION=sha-1a2b3c4`.
+
+`make release` іде кроками і зупиняється на першому невдалому:
 
 1. Завантажує обидва образи.
 2. Звіряє `SHARED_DIR`: шлях спільної теки вшито в образ під час збірки
@@ -98,7 +114,7 @@ make deploy TAG=sha-1a2b3c4
 команду відкату з попереднім тегом:
 
 ```sh
-make rollback TAG=sha-0f9e8d7
+make rollback VERSION=v1.1.0
 ```
 
 Відкат повертає попередні образи і чекає `/readyz`. Міграцій він не відкочує,
@@ -108,10 +124,10 @@ make rollback TAG=sha-0f9e8d7
 `pg_restore`.
 
 Образи беруться з `ghcr.io/highbrow-228/`. Інший реєстр:
-`make deploy TAG=… IMAGE_PREFIX=registry.example.com/team/`. Повернутись до
-образів, зібраних на місці: `make rollback TAG=latest IMAGE_PREFIX=`.
+`make release VERSION=… IMAGE_PREFIX=registry.example.com/team/`. Повернутись до
+образів, зібраних на місці: `make rollback VERSION=latest IMAGE_PREFIX=`.
 
-Автоматичного деплою немає: GitHub лише публікує образи, а `make deploy`
+Автоматичного деплою немає: GitHub лише публікує образи, а `make release`
 запускає людина на сервері.
 
 ### Команди бота
@@ -270,7 +286,7 @@ PROXY_TIKTOK=http://proxy.example:3128
 `GET /healthz` каже, що процес живий; ним користується healthcheck у compose.
 `GET /readyz` перевіряє Redis і Postgres одним дешевим запитом до кожного і відповідає
 200 або 503 з назвою частини, що не відповіла: `{"detail": "not ready: postgres"}`.
-Ним користується `make deploy`.
+Ним користується `make release`.
 
 Логи у форматі JSON. Текст повідомлень та імена користувачів не зберігаються і не
 логуються: у логах лише id чату, платформа і результат. Посилань у логах немає.
@@ -302,7 +318,7 @@ curl -s -H "Authorization: Bearer $ADMIN_TOKEN" \
   `DOWNLOADS_RETENTION_MONTHS` місяців (12);
 - мертвий stream із задачами, які не вдалися остаточно, теж містить посилання і
   обмежений `QUEUE_DEAD_MAX_LENGTH` записами (1000);
-- дампи з `make deploy` у `backups/` – це копія Postgres, тобто `job_events` і
+- дампи з `make release` у `backups/` – це копія Postgres, тобто `job_events` і
   `downloads` разом; Redis із чергою і мертвим stream у дамп не входить. Файли може
   читати лише власник. Старі дампи видаляйте самі.
 
