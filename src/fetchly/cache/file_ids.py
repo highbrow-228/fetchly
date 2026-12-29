@@ -9,8 +9,7 @@ from redis.asyncio import Redis
 # Local imports
 from fetchly.cache.models import CachedItem, CachedMedia
 from fetchly.db import MediaRepository
-from fetchly.extractors.enums import MediaKind
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import MediaKind, Platform
 
 
 class FileIdCache:

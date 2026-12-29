@@ -3,8 +3,8 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 # Local imports
+from fetchly.domain.enums import Platform
 from fetchly.links.config import links_settings
-from fetchly.links.enums import Platform
 
 
 def platform_for_host(host: str) -> Optional[Platform]:

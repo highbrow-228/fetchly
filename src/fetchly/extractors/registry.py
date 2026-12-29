@@ -6,6 +6,7 @@ import structlog
 
 # Local imports
 from fetchly.config import Settings
+from fetchly.domain.enums import Platform
 from fetchly.extractors.base import Extractor
 from fetchly.extractors.errors import (
     ExtractionError,
@@ -20,7 +21,6 @@ from fetchly.extractors.gallerydl import GalleryDlExtractor
 from fetchly.extractors.models import ExtractorOptions, MediaResult
 from fetchly.extractors.workspace import Workspace
 from fetchly.extractors.ytdlp import YtDlpExtractor
-from fetchly.links.enums import Platform
 
 log = structlog.stdlib.get_logger(__name__)
 

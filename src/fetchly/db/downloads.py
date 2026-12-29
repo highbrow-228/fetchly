@@ -12,7 +12,7 @@ from fetchly.db.partitions import (
     ensure_month_partitions,
 )
 from fetchly.db.tables import Download
-from fetchly.extractors.enums import Result
+from fetchly.domain.enums import Result
 
 
 class DownloadRepository:

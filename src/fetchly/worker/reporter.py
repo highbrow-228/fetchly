@@ -15,7 +15,7 @@ from redis.exceptions import RedisError
 
 # Local imports
 from fetchly.db import ChatRepository, DownloadRepository
-from fetchly.extractors.enums import Result
+from fetchly.domain.enums import Result
 from fetchly.queue import MessageTracker
 from fetchly.queue.models import Job
 from fetchly.telemetry import Metrics

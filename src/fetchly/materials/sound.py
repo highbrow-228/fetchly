@@ -1,5 +1,5 @@
 # Local imports
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind
 from fetchly.extractors.errors import ExtractionTimeoutError
 from fetchly.extractors.models import MediaResult
 from fetchly.extractors.slideshow import build_slideshow

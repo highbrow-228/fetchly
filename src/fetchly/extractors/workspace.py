@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Optional
 
 # Local imports
+from fetchly.domain.enums import Platform
 from fetchly.extractors.config import extractors_settings
-from fetchly.links.enums import Platform
 
 
 class Workspace:

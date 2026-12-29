@@ -2,7 +2,7 @@
 from redis.asyncio import Redis
 
 # Local imports
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import Platform
 
 
 class PlatformPauser:

@@ -9,7 +9,7 @@ import structlog
 
 # Local imports
 from fetchly.db import DownloadRepository, JobEventRepository
-from fetchly.extractors import Workspace
+from fetchly.extractors.workspace import Workspace
 
 log = structlog.stdlib.get_logger(__name__)
 

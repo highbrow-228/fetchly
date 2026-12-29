@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Any
 
 # Local imports
+from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.caption import build_caption
 from fetchly.extractors.config import extractors_settings
-from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.errors import (
     MediaTooLargeError,
     MediaTooLongError,
@@ -23,7 +23,6 @@ from fetchly.extractors.options import failure
 from fetchly.extractors.process import run_process
 from fetchly.extractors.workspace import Workspace
 from fetchly.links import detect_platform
-from fetchly.links.enums import Platform
 
 
 class YtDlpExtractor:

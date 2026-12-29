@@ -19,9 +19,9 @@ from telethon.tl import types
 
 # Local imports
 from fetchly.config import Settings
-from fetchly.extractors import Workspace
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.models import MediaItem, MediaResult
+from fetchly.extractors.workspace import Workspace
 from fetchly.fallback.config import fallback_settings
 from fetchly.fallback.errors import (
     HelperError,
@@ -29,7 +29,6 @@ from fetchly.fallback.errors import (
     HelperRefusedError,
 )
 from fetchly.fallback.session_store import HelperSessionStore
-from fetchly.links.enums import Platform
 from fetchly.queue.models import Job
 
 log = structlog.stdlib.get_logger(__name__)

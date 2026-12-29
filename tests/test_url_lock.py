@@ -12,11 +12,10 @@ from structlog.testing import capture_logs
 # Local imports
 from fetchly.cache.models import CachedItem
 from fetchly.config import Settings
-from fetchly.extractors.enums import MediaKind, Result
+from fetchly.domain.enums import MediaKind, Platform, Result
 from fetchly.extractors.errors import ExtractionError
 from fetchly.extractors.models import MediaItem, MediaResult
 from fetchly.extractors.workspace import Workspace
-from fetchly.links.enums import Platform
 from fetchly.materials.registry import build_parsers
 from fetchly.queue.models import Job
 from fetchly.telemetry.metrics import Metrics

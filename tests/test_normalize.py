@@ -7,9 +7,9 @@ import pytest
 from aiogram.types import Chat, Message, MessageEntity
 
 # Local imports
+from fetchly.domain.enums import Platform
 from fetchly.gateway.entities import message_links
 from fetchly.links import parse_link
-from fetchly.links.enums import Platform
 from fetchly.links.platform import detect_platform
 
 

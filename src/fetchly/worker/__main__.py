@@ -18,7 +18,8 @@ from fetchly.db import (
     JobEventRepository,
     MediaRepository,
 )
-from fetchly.extractors import Workspace, build_registry
+from fetchly.extractors.registry import build_registry
+from fetchly.extractors.workspace import Workspace
 from fetchly.fallback import (
     HelperLoginService,
     HelperSessionStore,

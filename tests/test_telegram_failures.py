@@ -11,9 +11,8 @@ from aiogram.types import Chat, Message, MessageEntity, User
 from structlog.testing import capture_logs
 
 # Local imports
-from fetchly.extractors.enums import Result
+from fetchly.domain.enums import Platform, Result
 from fetchly.gateway.intake import LinkIntake
-from fetchly.links.enums import Platform
 from fetchly.queue.models import Job
 from fetchly.telemetry import Metrics
 from fetchly.worker.models import Outcome

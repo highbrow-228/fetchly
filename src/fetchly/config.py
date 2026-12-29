@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
 # Local imports
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import Platform
 
 # Names the logging module also accepts
 _LOG_LEVEL_ALIASES = {"WARN": "WARNING", "FATAL": "CRITICAL"}

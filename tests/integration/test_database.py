@@ -14,8 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from fetchly.db import DownloadRepository, JobEventRepository
 from fetchly.db.partitions import partition_ddl
 from fetchly.db.tables import Base
-from fetchly.extractors.enums import Result
-from fetchly.telemetry.models import LogEvent
+from fetchly.domain.enums import Result
+from fetchly.domain.models import LogEvent
 
 pytestmark = pytest.mark.integration
 

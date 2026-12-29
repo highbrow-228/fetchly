@@ -7,13 +7,12 @@ import pytest
 from structlog.testing import capture_logs
 
 # Local imports
-from fetchly.extractors.enums import Result
+from fetchly.domain.enums import Platform, Result
 from fetchly.extractors.errors import (
     ExtractionError,
     ExtractionFailedError,
     NoMediaError,
 )
-from fetchly.links.enums import Platform
 from fetchly.queue.models import Delivery, Job
 from fetchly.worker.consumer import Consumer
 from fetchly.worker.models import Outcome

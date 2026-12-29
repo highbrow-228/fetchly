@@ -8,7 +8,7 @@ import pytest
 from redis.asyncio import Redis
 
 # Local imports
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import Platform
 from fetchly.queue import JobQueue, MessageTracker
 from fetchly.queue.models import Delivery, Job
 

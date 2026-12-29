@@ -4,8 +4,8 @@ from typing import Optional
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 # Local imports
+from fetchly.domain.enums import Platform
 from fetchly.links.config import links_settings
-from fetchly.links.enums import Platform
 from fetchly.links.models import Link
 from fetchly.links.platform import platform_for_host
 

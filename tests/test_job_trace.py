@@ -13,12 +13,11 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 # Local imports
 from fetchly.cache.models import CachedItem, CachedMedia
 from fetchly.config import Settings
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.errors import ExtractionError, ExtractionFailedError
 from fetchly.extractors.models import MediaItem, MediaResult
 from fetchly.extractors.registry import ExtractorRegistry
 from fetchly.extractors.workspace import Workspace
-from fetchly.links.enums import Platform
 from fetchly.materials.registry import build_parsers
 from fetchly.queue.models import Delivery, Job
 from fetchly.telemetry.metrics import Metrics

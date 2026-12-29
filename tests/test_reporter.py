@@ -8,8 +8,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from structlog.testing import capture_logs
 
 # Local imports
-from fetchly.extractors.enums import Result
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import Platform, Result
 from fetchly.queue.models import Job
 from fetchly.telemetry.metrics import Metrics
 from fetchly.worker.models import Outcome

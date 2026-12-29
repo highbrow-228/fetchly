@@ -6,8 +6,7 @@ from typing import Optional
 from pydantic import BaseModel, Field, SecretStr
 
 # Local imports
-from fetchly.extractors.enums import MediaKind
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import MediaKind, Platform
 
 
 class MediaItem(BaseModel, frozen=True):

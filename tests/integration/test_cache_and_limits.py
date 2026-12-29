@@ -12,8 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from fetchly.cache import FileIdCache
 from fetchly.cache.models import CachedItem, CachedMedia
 from fetchly.db import MediaRepository
-from fetchly.extractors.enums import MediaKind
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import MediaKind, Platform
 from fetchly.ratelimit import IntakeLimiter, PlatformPauser, SendLimiter
 
 pytestmark = pytest.mark.integration

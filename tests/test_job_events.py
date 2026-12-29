@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 
 # Local imports
 from fetchly.db import JobEventRepository
-from fetchly.telemetry.models import LogEvent
+from fetchly.domain.models import LogEvent
 
 _STORY = "https://www.instagram.com/stories/some_user/3141592653589793238"
 

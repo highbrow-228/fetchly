@@ -3,8 +3,8 @@ from pathlib import Path
 from typing import Optional
 
 # Local imports
+from fetchly.domain.enums import MediaKind
 from fetchly.extractors.config import extractors_settings
-from fetchly.extractors.enums import MediaKind
 from fetchly.extractors.models import MediaItem
 from fetchly.extractors.probe import probe_video
 from fetchly.extractors.process import run_process

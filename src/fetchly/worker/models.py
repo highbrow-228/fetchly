@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 # Local imports
 from fetchly.cache.models import CachedItem
 from fetchly.db.models import JobEventRecord
-from fetchly.extractors.enums import MediaKind, Result
+from fetchly.domain.enums import MediaKind, Result
 from fetchly.extractors.models import MediaItem
 from fetchly.telemetry.config import telemetry_settings
 

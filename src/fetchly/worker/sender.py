@@ -20,7 +20,7 @@ from redis.exceptions import RedisError
 
 # Local imports
 from fetchly.cache.models import CachedItem
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind
 from fetchly.queue.models import Job
 from fetchly.ratelimit import SendLimiter
 from fetchly.worker.config import worker_settings

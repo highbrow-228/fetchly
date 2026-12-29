@@ -5,9 +5,9 @@ from typing import Any
 import pytest
 
 # Local imports
+from fetchly.domain.enums import Platform
 from fetchly.extractors.caption import build_caption, from_gallery_dl
 from fetchly.extractors.config import ExtractorsSettings
-from fetchly.links.enums import Platform
 
 
 def test_missing_value_from_the_settings_is_escaped_in_every_line(

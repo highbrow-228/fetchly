@@ -12,7 +12,7 @@ from fetchly.db.partitions import (
     ensure_month_partitions,
 )
 from fetchly.db.tables import JobEvent
-from fetchly.telemetry.models import LogEvent
+from fetchly.domain.models import LogEvent
 
 
 class JobEventRepository:

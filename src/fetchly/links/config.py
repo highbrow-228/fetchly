@@ -3,7 +3,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Local imports
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import Platform
 
 
 class LinksSettings(BaseSettings):

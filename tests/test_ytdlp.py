@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 # Local imports
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind
 from fetchly.extractors.errors import NoMediaError
 from fetchly.extractors.models import ExtractorOptions, ProcessOutput
 from fetchly.extractors.workspace import Workspace

@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 # Local imports
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import Platform
 from fetchly.queue.config import QueueSettings
 from fetchly.queue.models import Delivery, Job
 from fetchly.queue.streams import JobQueue

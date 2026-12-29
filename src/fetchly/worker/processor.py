@@ -16,8 +16,7 @@ from redis.exceptions import LockNotOwnedError, RedisError
 # Local imports
 from fetchly.cache import FileIdCache
 from fetchly.cache.models import CachedItem
-from fetchly.extractors import ExtractorRegistry, Workspace
-from fetchly.extractors.enums import Result
+from fetchly.domain.enums import Result
 from fetchly.extractors.errors import (
     ExtractionError,
     MediaTooLargeError,
@@ -26,6 +25,8 @@ from fetchly.extractors.errors import (
     PlatformPausedError,
 )
 from fetchly.extractors.models import MediaResult
+from fetchly.extractors.registry import ExtractorRegistry
+from fetchly.extractors.workspace import Workspace
 from fetchly.fallback import HelperChain
 from fetchly.fallback.errors import (
     HelperError,

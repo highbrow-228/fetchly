@@ -5,7 +5,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 # Local imports
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind
 
 
 class CachedItem(BaseModel, frozen=True):

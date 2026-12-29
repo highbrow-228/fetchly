@@ -12,6 +12,7 @@ from telethon.sessions import StringSession
 # Local imports
 from fetchly.botapi import create_bot
 from fetchly.config import Settings
+from fetchly.domain.enums import Platform
 from fetchly.extractors.errors import ExtractionError
 from fetchly.extractors.gallerydl import GalleryDlExtractor
 from fetchly.extractors.models import ExtractorOptions, ProcessOutput
@@ -20,7 +21,6 @@ from fetchly.extractors.ytdlp import YtDlpExtractor
 from fetchly.fallback.errors import HelperError
 from fetchly.fallback.helper import build_helper
 from fetchly.fallback.session_store import HelperSessionStore
-from fetchly.links.enums import Platform
 from fetchly.queue.models import Job
 from fetchly.redis_client import create_redis
 

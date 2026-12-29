@@ -2,9 +2,8 @@
 from urllib.parse import urlsplit
 
 # Local imports
-from fetchly.extractors.enums import MediaKind
+from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.models import MediaResult
-from fetchly.links.enums import Platform
 from fetchly.materials.config import materials_settings
 from fetchly.materials.enums import MaterialKind
 

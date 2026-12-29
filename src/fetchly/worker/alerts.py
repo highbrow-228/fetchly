@@ -5,7 +5,7 @@ from aiogram.exceptions import TelegramAPIError
 from redis.asyncio import Redis
 
 # Local imports
-from fetchly.links.enums import Platform
+from fetchly.domain.enums import Platform
 from fetchly.worker.config import worker_settings
 
 log = structlog.stdlib.get_logger(__name__)

@@ -17,6 +17,7 @@ from telethon.errors import (
 from telethon.sessions import StringSession
 
 # Local imports
+from fetchly.domain.enums import Platform
 from fetchly.extractors.models import MediaResult
 from fetchly.extractors.workspace import Workspace
 from fetchly.fallback.endpoints import add_helper_routes
@@ -24,7 +25,6 @@ from fetchly.fallback.errors import HelperLoggedOutError, HelperLoginError
 from fetchly.fallback.helper import HelperBot, HelperChain
 from fetchly.fallback.login_service import HelperLoginService
 from fetchly.fallback.session_store import HelperSessionStore
-from fetchly.links.enums import Platform
 from fetchly.queue.models import Job
 
 
