@@ -9,9 +9,10 @@ on:
 
 permissions: {}
 
-# Releases go out one at a time, in the order of the commits
+# One run per commit, a newer commit never cancels an older one that waits
+# a shared group would drop the pending run and leave its tag unpublished
 concurrency:
-  group: release
+  group: release-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
