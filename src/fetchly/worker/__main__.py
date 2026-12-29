@@ -28,6 +28,7 @@ from fetchly.fallback import (
 from fetchly.materials.registry import build_parsers
 from fetchly.queue import JobQueue, MessageTracker
 from fetchly.ratelimit import PlatformPauser, SendLimiter
+from fetchly.readiness import readiness_checks
 from fetchly.redis_client import create_redis
 from fetchly.telemetry import Metrics, setup_logging
 from fetchly.telemetry.server import add_telemetry_routes, start_site
@@ -144,7 +145,12 @@ async def run(settings: Settings) -> None:
             metrics.dead_length.set(await queue.dead_length())
 
         telemetry = web.Application()
-        add_telemetry_routes(telemetry, metrics, refresh_metrics)
+        add_telemetry_routes(
+            telemetry,
+            metrics,
+            refresh_metrics,
+            readiness_checks(redis, engine),
+        )
         add_helper_routes(
             telemetry,
             helper_login,

@@ -28,6 +28,14 @@ class TelemetrySettings(BaseSettings):
             " tracebacks are the long ones"
         ),
     )
+    readiness_timeout_seconds: float = Field(
+        default=2,
+        gt=0,
+        description=(
+            "Longest /readyz waits for Redis or Postgres to answer, in"
+            " seconds, before it calls the part unavailable"
+        ),
+    )
     bearer_prefix: str = Field(
         default="Bearer ",
         description="Start of the Authorization header before the token",
