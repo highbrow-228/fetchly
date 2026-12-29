@@ -1,4 +1,5 @@
 # Standard library imports
+import asyncio
 import contextlib
 import hashlib
 import time
@@ -9,7 +10,8 @@ from typing import Optional
 import structlog
 from aiogram.exceptions import TelegramBadRequest
 from redis.asyncio import Redis
-from redis.exceptions import RedisError
+from redis.asyncio.lock import Lock
+from redis.exceptions import LockNotOwnedError, RedisError
 
 # Local imports
 from fetchly.cache import FileIdCache
@@ -91,6 +93,8 @@ class JobProcessor:
         if not await lock.acquire():
             raise LockTimeoutError
 
+        renewal = asyncio.create_task(self._keep(lock, job))
+
         try:
             # Whoever held the lock before us has probably filled the cache
             if await self._send_cached(job):
@@ -98,11 +102,34 @@ class JobProcessor:
 
             return await self._download_and_send(job)
         finally:
-            with contextlib.suppress(
-                RedisError
-                # The job is done either way and the lock expires
-            ):
+            renewal.cancel()
+
+            # The job is done either way and the lock expires
+            with contextlib.suppress(RedisError):
                 await lock.release()
+
+    async def _keep(self, lock: Lock, job: Job) -> None:
+        """Renew the lock for as long as the job runs.
+
+        Its lifetime is short, so the link of a dead worker is free soon; a
+        job may take longer than that.
+        """
+        while True:
+            await asyncio.sleep(self._lock_ttl / 3)
+
+            try:
+                await lock.reacquire()
+            except LockNotOwnedError:
+                # Another worker may download the link now
+                # the job goes on, at worst the media is sent twice
+                log.warning("url_lock_lost", platform=job.platform.value)
+                return
+            except RedisError as error:
+                log.warning(
+                    "url_lock_renewal_failed",
+                    platform=job.platform.value,
+                    error=type(error).__name__,
+                )
 
     async def _send_cached(self, job: Job) -> bool:
         cached = await self._cache.get(job.url)
