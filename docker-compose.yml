@@ -3,8 +3,16 @@ name: fetchly
 # Compose cannot read the settings, so it repeats their defaults
 # They must match src/fetchly/config.py
 
+# Docker keeps container logs for ever by default and they fill the disk
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
 x-app: &app
   image: fetchly-app
+  logging: *logging
   build:
     context: .
     args:
@@ -25,6 +33,7 @@ x-app-depends: &app-depends
 services:
   postgres:
     image: postgres:17-alpine
+    logging: *logging
     user: postgres
     command: ["postgres", "-p", "${POSTGRES_PORT:-54329}"]
     environment:
@@ -44,6 +53,7 @@ services:
 
   redis:
     image: redis:8-alpine
+    logging: *logging
     user: redis
     command:
       - redis-server
@@ -66,6 +76,7 @@ services:
 
   bot-api:
     image: fetchly-bot-api
+    logging: *logging
     build:
       context: docker/bot-api
       args:
