@@ -97,6 +97,18 @@ class Outgoing(BaseModel, frozen=True):
         return cls(kind=item.kind, media=item.file_id)
 
 
+class SendProgress(BaseModel, frozen=True):
+    total: int = Field(
+        description=(
+            "How many files the post had when the progress was saved; a"
+            " retry that finds another number starts over"
+        )
+    )
+    items: list[CachedItem] = Field(
+        description="Files already in the chat, in the order they were sent"
+    )
+
+
 class JobEventFilter(BaseModel, frozen=True):
     job_id: Optional[str] = Field(
         default=None, description="Only the events of this job"

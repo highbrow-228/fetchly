@@ -12,6 +12,7 @@ from aiogram.types import Chat, Message, PhotoSize
 from fetchly.extractors.enums import MediaKind
 from fetchly.links.enums import Platform
 from fetchly.queue.models import Job
+from fetchly.worker.config import WorkerSettings
 from fetchly.worker.models import Outgoing
 from fetchly.worker.sender import MediaSender
 
@@ -142,6 +143,8 @@ def test_retry_after_a_failed_album_sends_only_the_rest() -> None:
         # Not fewer than the post has
         (20, 20),
         (30, 25),
+        # Whole albums, but a bare list is the format of an older version
+        (10, 25),
     ],
 )
 def test_stored_progress_that_does_not_fit_the_post_is_ignored(
@@ -167,3 +170,64 @@ def test_stored_progress_that_does_not_fit_the_post_is_ignored(
     assert bot.media() == _names("photo-", 1, post)
     assert bot.captions()[0] == "caption"
     assert file_ids == _names("id-of-photo-", 1, post)
+
+
+def _use_album_size(monkeypatch: pytest.MonkeyPatch, size: int) -> None:
+    monkeypatch.setattr(
+        "fetchly.worker.sender.worker_settings",
+        WorkerSettings(telegram_album_size=size),
+    )
+
+
+@pytest.mark.parametrize(
+    ("new_size", "albums"),
+    [(4, [10, 4, 4, 4, 2]), (3, [10, 3, 3, 3, 3, 2])],
+)
+def test_retry_with_another_album_size_sends_only_the_rest(
+    monkeypatch: pytest.MonkeyPatch, new_size: int, albums: list[int]
+) -> None:
+    bot, redis = FakeBot(failing_call=2), FakeRedis()
+
+    _use_album_size(monkeypatch, 10)
+    with pytest.raises(ConnectionError):
+        _send(bot, redis, 24, "caption")
+
+    _use_album_size(monkeypatch, new_size)
+    file_ids = _send(bot, redis, 24, "caption")
+
+    assert [len(album) for album in bot.albums] == albums
+    assert bot.media() == _names("photo-", 1, 24)
+    assert file_ids == _names("id-of-photo-", 1, 24)
+
+
+def test_post_with_another_number_of_files_is_sent_from_the_start() -> None:
+    bot, redis = FakeBot(failing_call=2), FakeRedis()
+
+    with pytest.raises(ConnectionError):
+        _send(bot, redis, 25, "caption")
+
+    bot.albums.clear()
+    file_ids = _send(bot, redis, 24, "caption")
+
+    assert bot.media() == _names("photo-", 1, 24)
+    assert bot.captions() == ["caption"] + [None] * 23
+    assert file_ids == _names("id-of-photo-", 1, 24)
+
+
+def test_progress_is_stored_with_the_number_of_files_in_the_post(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_album_size(monkeypatch, 2)
+    bot, redis = FakeBot(failing_call=2), FakeRedis()
+
+    with pytest.raises(ConnectionError):
+        _send(bot, redis, 4, "caption")
+
+    (stored,) = redis.values.values()
+    progress = json.loads(stored)
+    # The next version of the worker reads it after a deploy
+    assert progress["total"] == 4
+    assert progress["items"] == [
+        {"kind": "photo", "file_id": "id-of-photo-01"},
+        {"kind": "photo", "file_id": "id-of-photo-02"},
+    ]

@@ -1,7 +1,6 @@
 # Standard library imports
 import contextlib
 import hashlib
-import json
 from itertools import batched
 from typing import Any, Optional
 
@@ -15,6 +14,7 @@ from aiogram.types import (
     Message,
     ReplyParameters,
 )
+from pydantic import ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
@@ -25,7 +25,7 @@ from fetchly.queue.models import Job
 from fetchly.ratelimit import SendLimiter
 from fetchly.worker.config import worker_settings
 from fetchly.worker.errors import SendError
-from fetchly.worker.models import Outgoing
+from fetchly.worker.models import Outgoing, SendProgress
 
 
 class MediaSender:
@@ -73,7 +73,7 @@ class MediaSender:
             caption = None
 
             if len(sent) < len(items):
-                await self._remember(key, sent)
+                await self._remember(key, sent, len(items))
 
         with contextlib.suppress(RedisError):
             await self._redis.delete(key)
@@ -89,20 +89,27 @@ class MediaSender:
         except RedisError:
             return []
 
-        rows = json.loads(stored) if stored else []
-        # Whole albums only, and fewer than the post has
-        # otherwise the post has changed
-        if (
-            not rows
-            or len(rows) >= total
-            or len(rows) % worker_settings.telegram_album_size
-        ):
+        if not stored:
             return []
 
-        return [CachedItem.model_validate(row) for row in rows]
+        try:
+            progress = SendProgress.model_validate_json(stored)
+        except ValidationError:
+            # Written by a version with another format
+            # the worst case is a repeated album
+            return []
 
-    async def _remember(self, key: str, sent: list[CachedItem]) -> None:
-        payload = json.dumps([item.model_dump(mode="json") for item in sent])
+        # Part of the same post only
+        # with another number of files the post has changed
+        if progress.total != total or not 0 < len(progress.items) < total:
+            return []
+
+        return list(progress.items)
+
+    async def _remember(
+        self, key: str, sent: list[CachedItem], total: int
+    ) -> None:
+        payload = SendProgress(total=total, items=sent).model_dump_json()
 
         with contextlib.suppress(
             RedisError
