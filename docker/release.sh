@@ -14,6 +14,7 @@ mode=${1:-}
 tag=${2:-}
 step=""
 previous=""
+workers=1
 changed=no
 dump=""
 
@@ -21,7 +22,14 @@ setting() {
     # The environment wins over .env, as in compose
     value=$(printenv "$1" || true)
     if [ -z "$value" ] && [ -f .env ]; then
-        value=$(sed -n "s/^$1=//p" .env | tail -n 1 | sed "s/^[\"']//; s/[\"']\$//")
+        value=$(sed -n "s/^$1=//p" .env | tail -n 1)
+        case $value in
+            # A quoted value ends at its closing quote
+            \"*) value=$(printf '%s' "$value" | sed 's/^"\([^"]*\)".*/\1/') ;;
+            \'*) value=$(printf '%s' "$value" | sed "s/^'\([^']*\)'.*/\1/") ;;
+            # Compose takes " #" as the start of a comment
+            *) value=$(printf '%s' "$value" | sed 's/[[:space:]]#.*//; s/[[:space:]]*$//') ;;
+        esac
     fi
     echo "${value:-$2}"
 }
@@ -61,35 +69,53 @@ ready() {
 }
 
 wait_until_ready() {
-    waited=0
     limit=$(setting DEPLOY_READY_WAIT_SECONDS 300)
     gateway_port=$(setting GATEWAY_METRICS_PORT 19090)
     worker_port=$(setting WORKER_METRICS_PORT 19091)
+    # The probes take time too, so the limit is a moment, not a count
+    deadline=$(($(date +%s) + limit))
 
     while :; do
         pending=""
+        gateways=0
+        running=0
         for id in $(docker compose ps -q gateway); do
+            gateways=$((gateways + 1))
             ready "$id" "$gateway_port" || pending="$pending gateway"
         done
         for id in $(docker compose ps -q worker); do
+            running=$((running + 1))
             ready "$id" "$worker_port" || pending="$pending worker"
         done
+        # A container that is not there cannot fail its probe
+        [ "$gateways" -ge 1 ] || pending="$pending gateway(missing)"
+        [ "$running" -ge "$workers" ] ||
+            pending="$pending worker($running/$workers)"
         [ -z "$pending" ] && return 0
 
-        if [ "$waited" -ge "$limit" ]; then
+        if [ "$(date +%s)" -ge "$deadline" ]; then
             echo "not ready after ${limit}s:$pending" >&2
             return 1
         fi
         sleep 5
-        waited=$((waited + 5))
     done
 }
 
 restart() {
     # A plain `up` would bring a scaled worker back to one replica
-    workers=$(docker compose ps -q worker | wc -l)
+    # stopped replicas count too
+    workers=$(docker compose ps -a -q worker | wc -l)
     [ "$workers" -ge 1 ] || workers=1
-    docker compose up -d --no-build --remove-orphans --scale "worker=$workers"
+
+    if [ "$mode" = rollback ]; then
+        # Without the dependencies: `migrate` of an older image does not
+        # know the current revision, fails and keeps the services down
+        docker compose up -d --no-build --no-deps --scale "worker=$workers" \
+            bot-api gateway worker
+    else
+        docker compose up -d --no-build --remove-orphans \
+            --scale "worker=$workers"
+    fi
 }
 
 case $mode in
@@ -131,7 +157,10 @@ if [ "$mode" = deploy ]; then
     fi
 
     begin "dump the database"
+    # The dump holds links and chat ids, only the owner may read it
+    umask 077
     mkdir -p backups
+    chmod 700 backups
     dump="backups/fetchly-$(date -u +%Y%m%dT%H%M%SZ)-before-$tag.dump"
     # The variables are those of the container, hence the single quotes
     # shellcheck disable=SC2016
