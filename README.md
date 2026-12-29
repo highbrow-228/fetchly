@@ -245,8 +245,9 @@ FETCHLY_TEST_REDIS_PORT=16379 FETCHLY_TEST_POSTGRES_PORT=15432 \
 docker stop fetchly-it-redis fetchly-it-postgres
 ```
 
-Те саме GitHub Actions запускає на кожен pull request і на кожен push у `main`:
-`.github/workflows/checks.yml`.
+GitHub Actions на кожен pull request і на кожен push у `main` запускає три
+окремі перевірки: лінт з юніт-тестами, інтеграційні тести і збірку обох
+Docker-образів без публікації (`.github/workflows/checks.yml`).
 
 Структура пакета: `src/fetchly/` (`gateway`, `worker`, `queue`, `extractors`, `cache`,
 `ratelimit`, `db`, `links`, `telemetry`).

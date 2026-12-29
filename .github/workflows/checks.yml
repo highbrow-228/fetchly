@@ -5,8 +5,8 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+# Every job names the little it needs
+permissions: {}
 
 # A new push to the same branch makes the older run pointless
 concurrency:
@@ -14,13 +14,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
+  lint-and-unit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v6
+      # v6.8.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
         with:
           enable-cache: true
 
@@ -31,5 +37,76 @@ jobs:
         run: make lint
 
       # ffmpeg, yt-dlp and gallery-dl are faked, so no system packages
-      - name: Tests
-        run: uv run pytest
+      - name: Unit tests
+        run: make test
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Not the ports of a real stack, the tests refuse those
+      FETCHLY_TEST_REDIS_PORT: 16379
+      FETCHLY_TEST_POSTGRES_PORT: 15432
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: fetchly_test
+          POSTGRES_PASSWORD: integration-only
+          POSTGRES_DB: fetchly_test
+        ports:
+          - 127.0.0.1:15432:5432
+        options: >-
+          --health-cmd "pg_isready -U fetchly_test -d fetchly_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      # v6.8.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          enable-cache: true
+
+      - name: Install the locked dependencies
+        run: uv sync --frozen
+
+      # Not a service: a service container cannot be given the arguments
+      # of its command, and the password is one
+      - name: Start Redis
+        run: >-
+          docker run --detach --publish 127.0.0.1:16379:6379 redis:8-alpine
+          redis-server --requirepass integration-only --save ""
+
+      - name: Integration tests
+        run: uv run pytest -m integration
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      # Built to prove the Dockerfiles work, pushed nowhere
+      - name: Build the application image
+        run: >-
+          docker build
+          --build-arg SHARED_DIR=/var/lib/fetchly/shared
+          --tag fetchly-app:ci .
+
+      - name: Build the Bot API image
+        run: >-
+          docker build
+          --build-arg SHARED_DIR=/var/lib/fetchly/shared
+          --tag fetchly-bot-api:ci docker/bot-api
