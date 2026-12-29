@@ -26,7 +26,12 @@ from fetchly.telemetry.server import add_telemetry_routes, start_site
 
 async def run(settings: Settings) -> None:
     redis = create_redis(settings)
-    engine = create_async_engine(settings.postgres_url, pool_pre_ping=True)
+    engine = create_async_engine(
+        settings.postgres_url,
+        pool_pre_ping=True,
+        # A failed statement would print its values, links among them
+        hide_parameters=True,
+    )
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     bot = create_bot(settings)
     metrics = Metrics()

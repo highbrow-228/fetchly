@@ -2,6 +2,7 @@
 import contextlib
 
 # Third-party imports
+import structlog
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message, ReactionTypeEmoji
 
@@ -14,6 +15,8 @@ from fetchly.queue import JobQueue, MessageTracker
 from fetchly.queue.models import Job
 from fetchly.ratelimit import IntakeLimiter
 from fetchly.telemetry import Metrics
+
+log = structlog.stdlib.get_logger(__name__)
 
 
 class LinkIntake:
@@ -81,6 +84,12 @@ class LinkIntake:
             )
 
             await self._queue.enqueue(job)
+            log.info(
+                "link_queued",
+                job_id=job.id,
+                chat_id=job.chat_id,
+                platform=link.platform.value,
+            )
             self._metrics.enqueued.labels(link.platform.value).inc()
 
 

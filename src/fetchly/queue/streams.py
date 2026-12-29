@@ -89,7 +89,11 @@ class JobQueue:
         """Queue the job for its next attempt, not earlier than in
         `delay_seconds`.
         """
-        fields = delivery.job.next_attempt().to_fields()
+        # Counted from the attempt that ran, not from the one queued
+        # a job redelivered after a dead worker would repeat a number
+        fields = delivery.job.model_copy(
+            update={"attempt": delivery.attempt + 1}
+        ).to_fields()
         member = f"{delivery.id}|{json.dumps(fields)}"
 
         async with self._redis.pipeline(transaction=True) as pipe:

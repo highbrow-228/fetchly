@@ -54,6 +54,13 @@ class Reporter:
             chat_id=job.chat_id,
             platform=platform,
             result=outcome.result,
+            from_cache=outcome.from_cache,
+            own_failure=outcome.own_failure,
+            # The text is the helper's own and may quote the link
+            helper_refused=outcome.helper_refusal is not None,
+            detail=outcome.detail,
+            duration_ms=outcome.duration_ms,
+            size_bytes=outcome.size_bytes,
         )
         await self._react(job, failed=outcome.result != Result.OK)
         await self._explain(job, outcome)
@@ -122,6 +129,7 @@ class Reporter:
             await self._chats.ensure(job.chat_id, job.chat_type)
 
             await self._downloads.record(
+                job_id=job.id,
                 chat_id=job.chat_id,
                 platform=job.platform.value,
                 result=outcome.result,

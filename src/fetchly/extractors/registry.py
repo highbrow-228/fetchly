@@ -1,6 +1,9 @@
 # Standard library imports
 from collections.abc import Mapping, Sequence
 
+# Third-party imports
+import structlog
+
 # Local imports
 from fetchly.config import Settings
 from fetchly.extractors.base import Extractor
@@ -18,6 +21,8 @@ from fetchly.extractors.models import ExtractorOptions, MediaResult
 from fetchly.extractors.workspace import Workspace
 from fetchly.extractors.ytdlp import YtDlpExtractor
 from fetchly.links.enums import Platform
+
+log = structlog.stdlib.get_logger(__name__)
 
 # After these no other backend is tried
 # It would hit the same size or length limit,
@@ -43,14 +48,41 @@ class ExtractorRegistry:
                 continue
 
             try:
-                return await extractor.extract(url)
+                media = await extractor.extract(url)
             except ExtractionError as error:
                 errors.append(error)
+                log.warning(
+                    "extractor_failed",
+                    platform=platform.value,
+                    tool=extractor.name,
+                    result=error.result,
+                    exit_code=error.returncode,
+                    error=error.detail,
+                )
                 # The log shows what every tool said
                 error.attempts = errors
 
                 if isinstance(error, _FINAL_ERRORS):
                     raise
+            else:
+                log.info(
+                    "extractor_succeeded",
+                    platform=platform.value,
+                    tool=extractor.name,
+                    media_id=media.media_id,
+                    items=[
+                        {
+                            "kind": item.kind,
+                            "bytes": item.path.stat().st_size,
+                            "seconds": item.duration,
+                        }
+                        for item in media.items
+                    ],
+                    has_sound=media.sound is not None,
+                    is_story=media.is_story,
+                )
+
+                return media
 
         raise _most_relevant(errors)
 

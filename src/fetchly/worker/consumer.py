@@ -1,5 +1,6 @@
 # Standard library imports
 import asyncio
+import time
 from typing import Optional
 
 # Third-party imports
@@ -12,10 +13,13 @@ from aiogram.exceptions import (
 from redis.exceptions import RedisError
 
 # Local imports
+from fetchly.db import JobEventRepository
 from fetchly.extractors.enums import Result
 from fetchly.extractors.errors import ExtractionError
 from fetchly.queue import JobQueue
 from fetchly.queue.models import Delivery
+from fetchly.telemetry.models import LogEvent
+from fetchly.telemetry.trace import job_trace
 from fetchly.worker.config import worker_settings
 from fetchly.worker.errors import SendError
 from fetchly.worker.models import Outcome
@@ -40,6 +44,7 @@ class Consumer:
         queue: JobQueue,
         processor: JobProcessor,
         reporter: Reporter,
+        events: JobEventRepository,
         *,
         max_attempts: int,
         heartbeat_seconds: int,
@@ -48,6 +53,7 @@ class Consumer:
         self._queue = queue
         self._processor = processor
         self._reporter = reporter
+        self._events = events
         self._max_attempts = max_attempts
         self._heartbeat_seconds = heartbeat_seconds
         self._idle_seconds = idle_seconds
@@ -71,8 +77,56 @@ class Consumer:
                 await asyncio.sleep(self._idle_seconds)
 
     async def _handle(self, delivery: Delivery) -> None:
+        """Run one attempt of the job and save what it logged on the way,
+        whatever the end.
+        """
+        with (
+            job_trace() as events,
+            # Every log line of the attempt names the job
+            structlog.contextvars.bound_contextvars(
+                job_id=delivery.job.id, attempt=delivery.attempt
+            ),
+        ):
+            try:
+                await self._run(delivery)
+            finally:
+                await self._save(delivery, events)
+
+    async def _save(self, delivery: Delivery, events: list[LogEvent]) -> None:
+        job = delivery.job
+
+        # The job itself is done either way
+        # a lost trace must not fail or repeat it
+        try:
+            await self._events.record(
+                job_id=job.id,
+                attempt=delivery.attempt,
+                chat_id=job.chat_id,
+                message_id=job.message_id,
+                platform=job.platform.value,
+                url=job.url,
+                events=events,
+            )
+        except Exception as error:
+            log.error("trace_record_failed", error=type(error).__name__)
+
+    async def _run(self, delivery: Delivery) -> None:
+        job = delivery.job
+        log.info(
+            "job_started",
+            chat_id=job.chat_id,
+            platform=job.platform.value,
+            deliveries=delivery.deliveries,
+            queued_seconds=(
+                round(time.time() - job.queued_at, 1)
+                if job.queued_at is not None
+                else None
+            ),
+        )
+
         # A job past the limit keeps crashing its workers
         if delivery.attempt > self._max_attempts:
+            log.error("job_buried", reason="workers_keep_dying")
             await self._queue.bury(delivery)
             await self._reporter.report(
                 delivery.job, Outcome(result=Result.ERROR)
@@ -94,10 +148,14 @@ class Consumer:
                 )
                 - 1
             ]
+            log.info(
+                "retry_scheduled", result=outcome.result, delay_seconds=delay
+            )
             await self._queue.retry(delivery, delay)
             return
 
         if retryable:
+            log.warning("job_buried", reason="attempts_used_up")
             await self._queue.bury(delivery)
         else:
             await self._queue.ack(delivery)

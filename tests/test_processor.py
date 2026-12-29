@@ -7,6 +7,8 @@ from typing import Optional, Union
 
 # Third-party imports
 import pytest
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import SendVideo
 from structlog.testing import capture_logs
 
 # Local imports
@@ -57,6 +59,22 @@ class EmptyCache:
         caption: Optional[str],
     ) -> None:
         return None
+
+
+class FilledCache(EmptyCache):
+    """Has a video for every link until it is told to forget it."""
+
+    def __init__(self) -> None:
+        self._media: Optional[CachedMedia] = CachedMedia(
+            items=[CachedItem(kind=MediaKind.VIDEO, file_id="cached-id")],
+            caption="",
+        )
+
+    async def get(self, url: str) -> Optional[CachedMedia]:
+        return self._media
+
+    async def forget(self, url: str) -> None:
+        self._media = None
 
 
 class NeverPaused:
@@ -118,6 +136,21 @@ class FakeSender:
         return [
             CachedItem(kind=item.kind, file_id="file-id") for item in items
         ]
+
+
+class StaleFileIdSender(FakeSender):
+    """Telegram no longer knows the cached file."""
+
+    async def send(
+        self, job: Job, items: list[Outgoing], caption: Optional[str] = None
+    ) -> list[CachedItem]:
+        if [item.media for item in items] == ["cached-id"]:
+            raise TelegramBadRequest(
+                SendVideo(chat_id=job.chat_id, video="cached-id"),
+                "Bad Request: wrong file identifier/HTTP URL specified",
+            )
+
+        return await super().send(job, items, caption)
 
 
 def _job(attempt: int) -> Job:
@@ -212,6 +245,7 @@ def _process(
     sender: FakeSender,
     *,
     max_bytes: int = 50_000_000,
+    cache: Optional[EmptyCache] = None,
 ) -> Outcome:
     settings = Settings(
         _env_file=None,
@@ -227,7 +261,7 @@ def _process(
     )
     processor = JobProcessor(
         redis=FakeRedis(),
-        cache=EmptyCache(),
+        cache=cache or EmptyCache(),
         pauser=NeverPaused(),
         registry=registry,
         helper=helper,
@@ -363,3 +397,54 @@ def test_downloaded_files_are_deleted_when_the_parser_crashes(
         _process(tmp_path, _job(1), FakeRegistry(media), None, FakeSender())
 
     assert not media.workdir.exists()
+
+
+def test_media_sent_from_the_cache_is_logged_as_such(tmp_path: Path) -> None:
+    sender = FakeSender()
+
+    with capture_logs() as logs:
+        outcome = _process(
+            tmp_path,
+            _job(1),
+            FailingRegistry(ExtractionError("yt-dlp")),
+            None,
+            sender,
+            cache=FilledCache(),
+        )
+
+    assert (outcome.from_cache, sender.sent) == (True, ["cached-id"])
+    assert logs == [
+        {
+            "event": "cache_hit",
+            "log_level": "info",
+            "platform": "tiktok",
+            "items": ["video"],
+        }
+    ]
+
+
+def test_stale_cached_file_is_logged_before_the_new_download(
+    tmp_path: Path,
+) -> None:
+    media = _downloaded(tmp_path, ["01.jpg", "02.jpg"], is_story=False)
+    sender = StaleFileIdSender()
+
+    with capture_logs() as logs:
+        outcome = _process(
+            tmp_path,
+            _job(1),
+            FakeRegistry(media),
+            None,
+            sender,
+            cache=FilledCache(),
+        )
+
+    assert (outcome.from_cache, sender.kinds) == (
+        False,
+        [MediaKind.PHOTO, MediaKind.PHOTO],
+    )
+    assert [entry["event"] for entry in logs] == [
+        "cache_stale",
+        "material_parsed",
+        "media_sent",
+    ]

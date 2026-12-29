@@ -1,6 +1,8 @@
 # Standard library imports
 import asyncio
 import json
+import re
+import time
 from types import TracebackType
 from typing import Any, Optional
 
@@ -72,6 +74,8 @@ def test_retry_schedules_the_next_attempt_and_frees_the_stream_entry(
         message_id=7,
         platform=Platform.TIKTOK,
         url=_URL,
+        id="job-1",
+        queued_at=990.5,
         attempt=2,
     )
     monkeypatch.setattr("fetchly.queue.streams.time.time", lambda: 1000.0)
@@ -102,6 +106,8 @@ def test_retry_schedules_the_next_attempt_and_frees_the_stream_entry(
                 "platform": "tiktok",
                 "url": _URL,
                 "attempt": "3",
+                "id": "job-1",
+                "queued_at": "990.5",
             },
         )
     ]
@@ -111,3 +117,77 @@ def test_retry_schedules_the_next_attempt_and_frees_the_stream_entry(
         ("xack", "fetchly:jobs", "workers", "5-0"),
         ("xdel", "fetchly:jobs", "5-0"),
     ]
+
+
+def test_retry_after_a_worker_died_does_not_repeat_the_attempt_number() -> (
+    None
+):
+    redis = FakeRedis()
+    queue = JobQueue(redis, "worker-1", claim_idle_ms=60_000, block_ms=5_000)
+    job = Job(
+        chat_id=-1001,
+        chat_type="supergroup",
+        message_id=7,
+        platform=Platform.TIKTOK,
+        url=_URL,
+    )
+
+    # The first worker died, so this delivery is attempt 2
+    asyncio.run(queue.retry(Delivery(id="5-0", job=job, deliveries=2), 60))
+
+    members = [
+        member
+        for command in redis.commands
+        if command[0] == "zadd"
+        for member in command[2]
+    ]
+    assert [
+        json.loads(member.split("|", 1)[1])["attempt"] for member in members
+    ] == ["3"]
+
+
+def test_job_read_from_the_queue_is_the_one_that_was_put_there() -> None:
+    job = Job(
+        chat_id=-1001,
+        chat_type="supergroup",
+        message_id=7,
+        platform=Platform.TIKTOK,
+        url=_URL,
+        id="job-1",
+        queued_at=1767323045.123456,
+        attempt=2,
+    )
+
+    assert Job.from_fields(job.to_fields()) == job
+
+
+def test_entry_of_the_previous_version_gets_an_id_it_keeps() -> None:
+    entry = {
+        "chat_id": "-1001",
+        "chat_type": "supergroup",
+        "message_id": "7",
+        "platform": "tiktok",
+        "url": _URL,
+        "attempt": "2",
+    }
+
+    first, second = Job.from_fields(entry), Job.from_fields(entry)
+
+    assert first.id != second.id
+    assert re.fullmatch(r"[0-9a-f]{32}", first.id)
+    assert first.queued_at is None
+    # The unknown time stays out of the entry
+    assert first.to_fields() == {**entry, "id": first.id}
+
+
+def test_new_job_knows_when_it_was_queued() -> None:
+    before = time.time()
+    job = Job(
+        chat_id=-1001,
+        chat_type="supergroup",
+        message_id=7,
+        platform=Platform.TIKTOK,
+        url=_URL,
+    )
+
+    assert before <= float(job.to_fields()["queued_at"]) <= time.time()

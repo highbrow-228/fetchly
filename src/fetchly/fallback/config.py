@@ -67,10 +67,6 @@ class FallbackSettings(BaseSettings):
         default="fetchly:helper:session",
         description="Redis key with the session of the helper account",
     )
-    bearer_prefix: str = Field(
-        default="Bearer ",
-        description="Start of the Authorization header before the token",
-    )
 
 
 fallback_settings = FallbackSettings()

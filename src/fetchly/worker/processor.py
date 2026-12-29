@@ -123,9 +123,16 @@ class JobProcessor:
                 raise
 
             # Download it again instead
+            log.info("cache_stale", platform=job.platform.value)
             await self._cache.forget(job.url)
 
             return False
+
+        log.info(
+            "cache_hit",
+            platform=job.platform.value,
+            items=[item.kind for item in cached.items],
+        )
 
         return True
 
@@ -146,6 +153,7 @@ class JobProcessor:
                 "material_parsed",
                 platform=job.platform.value,
                 material=material,
+                items=[item.kind for item in media.items],
             )
 
             size = media.size_bytes
@@ -165,6 +173,12 @@ class JobProcessor:
         finally:
             await self._workspace.discard(media.workdir)
 
+        log.info(
+            "media_sent",
+            platform=job.platform.value,
+            items=[item.kind for item in sent],
+            bytes=size,
+        )
         await self._remember(job, media, sent)
 
         return Outcome(
