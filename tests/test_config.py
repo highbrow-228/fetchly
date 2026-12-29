@@ -226,3 +226,33 @@ def test_webhook_path_without_a_leading_slash_is_refused(
 ) -> None:
     with pytest.raises(ValidationError, match="webhook_path"):
         _settings(monkeypatch, "INFO", webhook_path="hook")
+
+
+@pytest.mark.parametrize("stale", [0, 300])
+def test_workdir_age_not_above_the_download_timeout_is_refused(
+    monkeypatch: pytest.MonkeyPatch, stale: int
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        _settings(
+            monkeypatch,
+            "INFO",
+            workdir_stale_seconds=stale,
+            download_timeout_seconds=300,
+        )
+
+    # Not the full text, it has the input with every name
+    error = caught.value.errors()[0]
+    assert "workdir_stale_seconds" in f"{error['loc']} {error['msg']}"
+
+
+def test_workdir_age_just_above_the_download_timeout_is_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(
+        monkeypatch,
+        "INFO",
+        workdir_stale_seconds=301,
+        download_timeout_seconds=300,
+    )
+
+    assert settings.workdir_stale_seconds == 301

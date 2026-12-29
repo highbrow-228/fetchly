@@ -327,6 +327,16 @@ class Settings(BaseSettings):
         ),
     )
 
+    workdir_stale_seconds: int = Field(
+        default=21600,
+        gt=0,
+        description=(
+            "A download directory untouched for this many seconds belongs to"
+            " a worker that was killed and is removed; no job may run that"
+            " long, or its files go while it works"
+        ),
+    )
+
     # Helper bot
     helper_session: SecretStr = Field(
         default=SecretStr(""),
@@ -442,6 +452,12 @@ class Settings(BaseSettings):
 
         if self.pause_base_seconds > self.pause_max_seconds:
             raise ValueError("pause_base_seconds is above pause_max_seconds")
+
+        # One run of a tool alone keeps its directory that long
+        if self.workdir_stale_seconds <= self.download_timeout_seconds:
+            raise ValueError(
+                "workdir_stale_seconds must be above download_timeout_seconds"
+            )
 
         return self
 

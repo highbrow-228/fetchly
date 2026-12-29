@@ -127,7 +127,7 @@ async def run(settings: Settings) -> None:
         events,
         workspace,
         interval_seconds=settings.maintenance_interval_seconds,
-        stale_seconds=settings.url_lock_ttl_seconds,
+        stale_seconds=settings.workdir_stale_seconds,
     )
 
     async def refresh_metrics() -> None:
