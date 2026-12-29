@@ -87,6 +87,32 @@ jobs:
       - name: Integration tests
         run: uv run pytest -m integration
 
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # A warning for now: a new advisory must not block an unrelated merge
+    continue-on-error: true
+    steps:
+      # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      # v6.8.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          enable-cache: true
+
+      - name: List the locked dependencies
+        run: uv export --frozen --no-emit-project --output-file locked.txt
+
+      - name: Look them up among the known vulnerabilities
+        run: >-
+          uvx pip-audit==2.10.1
+          --requirement locked.txt --require-hashes --disable-pip
+
   images:
     runs-on: ubuntu-latest
     timeout-minutes: 20
