@@ -1,9 +1,9 @@
 # Standard library imports
 from pathlib import Path
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal, Optional, Self
 
 # Third-party imports
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -62,10 +62,12 @@ class Settings(BaseSettings):
     )
     telegram_request_timeout_seconds: int = Field(
         default=300,
+        gt=0,
         description="Seconds to wait for one Bot API request before giving up",
     )
     telegram_retry_attempts: int = Field(
         default=3,
+        ge=1,
         description=(
             "Tries per Bot API request when Telegram answers 429 (too many"
             " requests)"
@@ -82,24 +84,36 @@ class Settings(BaseSettings):
     )
     gateway_port: int = Field(
         default=18080,
+        ge=1,
+        le=65535,
         description="Port the gateway receives Telegram updates on",
     )
     gateway_metrics_port: int = Field(
         default=19090,
+        ge=1,
+        le=65535,
         description="Port the gateway serves Prometheus metrics on",
     )
     worker_metrics_port: int = Field(
-        default=19091, description="Port a worker serves Prometheus metrics on"
+        default=19091,
+        ge=1,
+        le=65535,
+        description="Port a worker serves Prometheus metrics on",
     )
     bot_api_host: str = Field(
         default="bot-api",
         description="Host name of the local Telegram Bot API server",
     )
     bot_api_port: int = Field(
-        default=18081, description="Port of the local Telegram Bot API server"
+        default=18081,
+        ge=1,
+        le=65535,
+        description="Port of the local Telegram Bot API server",
     )
     postgres_host: str = Field(default="postgres", description="Postgres host")
-    postgres_port: int = Field(default=54329, description="Postgres port")
+    postgres_port: int = Field(
+        default=54329, ge=1, le=65535, description="Postgres port"
+    )
     postgres_user: str = Field(default="fetchly", description="Postgres user")
     postgres_password: str = Field(description="Postgres password")
     postgres_db: str = Field(
@@ -114,7 +128,9 @@ class Settings(BaseSettings):
         ),
     )
     redis_host: str = Field(default="redis", description="Redis host")
-    redis_port: int = Field(default=63790, description="Redis port")
+    redis_port: int = Field(
+        default=63790, ge=1, le=65535, description="Redis port"
+    )
     redis_password: str = Field(description="Redis password")
     redis_socket_timeout_margin_seconds: int = Field(
         default=5,
@@ -129,6 +145,7 @@ class Settings(BaseSettings):
     # Intake limits
     user_rate_per_minute: int = Field(
         default=5,
+        ge=1,
         description=(
             "Links one user may send per minute; links over the limit are"
             " ignored"
@@ -136,6 +153,7 @@ class Settings(BaseSettings):
     )
     chat_rate_per_minute: int = Field(
         default=20,
+        ge=1,
         description=(
             "Links one chat may send per minute; links over the limit are"
             " ignored"
@@ -143,6 +161,7 @@ class Settings(BaseSettings):
     )
     max_links_per_message: int = Field(
         default=3,
+        ge=1,
         description=(
             "How many links are taken from one message; the rest are ignored"
         ),
@@ -151,6 +170,7 @@ class Settings(BaseSettings):
     # Send limits
     send_rate_per_chat_per_minute: int = Field(
         default=20,
+        ge=1,
         description=(
             "Messages the bot may send into one chat per minute; an album of N"
             " counts as N"
@@ -158,6 +178,7 @@ class Settings(BaseSettings):
     )
     send_rate_global_per_second: int = Field(
         default=25,
+        ge=1,
         description=(
             "Messages the bot may send per second in total, across all chats"
             " and workers"
@@ -167,14 +188,17 @@ class Settings(BaseSettings):
     # Media limits
     max_file_size_mb: int = Field(
         default=500,
+        gt=0,
         description="Files larger than this many megabytes are not sent",
     )
     max_duration_seconds: int = Field(
         default=900,
+        gt=0,
         description="Videos longer than this many seconds are not downloaded",
     )
     max_video_height: int = Field(
         default=1080,
+        gt=0,
         description=(
             "Wanted video height in pixels: the best quality not taller than"
             " it is picked"
@@ -182,6 +206,7 @@ class Settings(BaseSettings):
     )
     max_album_items: int = Field(
         default=40,
+        ge=1,
         description=(
             "How many photos/videos are taken from one post; the rest are"
             " skipped"
@@ -191,12 +216,14 @@ class Settings(BaseSettings):
     # Worker
     worker_concurrency: int = Field(
         default=4,
+        ge=1,
         description=(
             "How many jobs one worker container handles at the same time"
         ),
     )
     job_max_attempts: int = Field(
         default=4,
+        ge=1,
         description=(
             "How many times a failing job is tried before it is dropped as"
             " dead"
@@ -204,6 +231,7 @@ class Settings(BaseSettings):
     )
     job_claim_idle_seconds: int = Field(
         default=60,
+        gt=0,
         description=(
             "A job whose worker is silent for this many seconds goes to"
             " another worker"
@@ -211,6 +239,7 @@ class Settings(BaseSettings):
     )
     job_heartbeat_seconds: int = Field(
         default=15,
+        gt=0,
         description=(
             "Every this many seconds a worker signals that it is still working"
             " on its job"
@@ -218,6 +247,7 @@ class Settings(BaseSettings):
     )
     job_state_ttl_seconds: int = Field(
         default=86400,
+        gt=0,
         description=(
             "Seconds the bot remembers how many links of one message are still"
             " in work"
@@ -225,6 +255,7 @@ class Settings(BaseSettings):
     )
     queue_block_seconds: int = Field(
         default=5,
+        ge=1,
         description=(
             "Seconds a worker waits for a new job before it looks for"
             " abandoned ones"
@@ -232,12 +263,14 @@ class Settings(BaseSettings):
     )
     download_timeout_seconds: int = Field(
         default=300,
+        gt=0,
         description=(
             "Seconds one yt-dlp / gallery-dl run may take before it is killed"
         ),
     )
     url_lock_ttl_seconds: int = Field(
         default=900,
+        gt=0,
         description=(
             "Seconds a link stays locked so that two workers do not download"
             " it at once"
@@ -245,12 +278,14 @@ class Settings(BaseSettings):
     )
     url_lock_wait_seconds: int = Field(
         default=330,
+        gt=0,
         description=(
             "Seconds another worker waits for that lock before giving up"
         ),
     )
     cache_ttl_seconds: int = Field(
         default=604800,
+        gt=0,
         description=(
             "Seconds a file_id stays cached in Redis; Postgres keeps it"
             " forever"
@@ -258,16 +293,18 @@ class Settings(BaseSettings):
     )
     pause_base_seconds: int = Field(
         default=60,
+        gt=0,
         description=(
             "Seconds a platform is paused after it rate-limits the bot;"
             " doubles on repeat"
         ),
     )
     pause_max_seconds: int = Field(
-        default=3600, description="Longest such pause, in seconds"
+        default=3600, gt=0, description="Longest such pause, in seconds"
     )
     maintenance_interval_seconds: int = Field(
         default=21600,
+        gt=0,
         description=(
             "Seconds between cleanup runs (new DB partitions, leftover temp"
             " files)"
@@ -305,6 +342,7 @@ class Settings(BaseSettings):
     )
     helper_timeout_seconds: int = Field(
         default=90,
+        gt=0,
         description="Seconds to wait for each helper bot to answer with media",
     )
 
@@ -376,6 +414,20 @@ class Settings(BaseSettings):
             )
 
         return value
+
+    @model_validator(mode="after")
+    def _related_values_agree(self) -> Self:
+        # A silent worker loses its job to another one after the idle time
+        # the heartbeat must come first
+        if self.job_heartbeat_seconds >= self.job_claim_idle_seconds:
+            raise ValueError(
+                "job_heartbeat_seconds must be below job_claim_idle_seconds"
+            )
+
+        if self.pause_base_seconds > self.pause_max_seconds:
+            raise ValueError("pause_base_seconds is above pause_max_seconds")
+
+        return self
 
     @property
     def trusted_users(self) -> frozenset[int]:
