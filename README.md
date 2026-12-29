@@ -331,5 +331,59 @@ GitHub Actions на кожен pull request і на кожен push у `main` з
 блокує. Dependabot раз на тиждень пропонує оновлення пакетів Python, GitHub
 Actions і базових образів, по одному pull request на кожну групу.
 
-Структура пакета: `src/fetchly/` (`gateway`, `worker`, `queue`, `extractors`, `cache`,
-`ratelimit`, `db`, `links`, `telemetry`).
+## Будова коду
+
+Пакети в `src/fetchly/` імпортують лише ті, що стоять у таблиці вище за них. Це
+перевіряє `tests/test_import_direction.py`.
+
+| Пакет | Що в ньому |
+|---|---|
+| `domain` | `Platform`, `MediaKind`, `Result`, `LogEvent`, хеш посилання; нічого з проєкту не імпортує |
+| `platforms` | по класу на платформу: хости, вигляд посилання на допис, модулі yt-dlp і gallery-dl, поля метаданих |
+| `config.py` | `Settings`: усе, що читається з `.env` |
+| `telemetry` | логи, метрики, `/healthz`, `/readyz`, збирач ходу задачі |
+| `queue` | Redis Streams: черга, повтори, мертвий stream, лічильник посилань повідомлення |
+| `ratelimit` | ліміти прийому й надсилання, пауза платформи |
+| `links` | посилання з тексту → канонічне посилання |
+| `db` | репозиторії Postgres, місячні партиції, міграції Alembic |
+| `cache` | `file_id` уже надісланих медіа: Redis, за ним Postgres |
+| `extractors` | yt-dlp і gallery-dl, робоча тека, підпис, слайдшоу |
+| `materials` | тип матеріалу (сторіс, відео, альбом, фото) і його парсер |
+| `fallback` | запасні боти через акаунт Telegram, вхід в акаунт |
+| `resources.py` | відкриває Redis, БД, бота, чергу й метрики для обох сервісів і закриває їх |
+| `gateway` | webhook, доступ до чату, прийом посилань, команди |
+| `worker` | споживач черги, обробка задачі, надсилання, звіт, обслуговування |
+
+### Як додати платформу
+
+1. Додайте значення в `Platform` (`domain/enums.py`).
+2. Створіть `platforms/<назва>.py` з класом-нащадком `PlatformProfile`: `hosts`,
+   `post_path` (регулярний вираз шляху одного допису), `ytdlp_extractors` і, якщо
+   платформу вміє gallery-dl, `gallery_dl_module` та `gallery_dl_fields`. Посилання, яке
+   не зводиться до шляху, описує власний `canonical_url` (приклади: `youtube.py`,
+   `facebook.py`).
+3. Додайте клас у `platforms/registry.py`.
+4. Якщо потрібен проксі, додайте поле `proxy_<назва>` у `Settings` і рядок у
+   `Settings.proxies`. Без нього платформа працює напряму.
+5. Додайте посилання платформи в таблиці `tests/test_normalize.py`.
+
+Розбір посилань, екстрактори, підпис і класифікатор самі візьмуть решту з класу.
+
+### Як додати екстрактор
+
+Інструмент командного рядка – нащадок `ToolExtractor` (`extractors/tool.py`): `name`,
+`_arguments` (команда без проксі, cookies і посилання) та `_read` (що лишилось у
+робочій теці після запуску, або помилка з `extractors/errors.py`). Робочу теку,
+проксі, cookies, таймаут і прибирання після збою дає базовий клас. Усе інше – будь-який
+клас із `name`, `supports(url)` і `extract(url)` (`extractors/base.py`).
+
+Новий екстрактор додається в ланцюжок у `build_registry` (`extractors/registry.py`):
+порядок у ланцюжку і є порядком спроб.
+
+### Як додати тип матеріалу
+
+1. Додайте значення в `MaterialKind` (`materials/enums.py`).
+2. Навчіть `classify` (`materials/classify.py`) його розпізнавати.
+3. Напишіть парсер із методом `parse(media) -> MediaResult` або візьміть наявний
+   (`AsIsParser`, `PhotosWithSoundParser`) і додайте запис у `build_parsers`
+   (`materials/registry.py`).
