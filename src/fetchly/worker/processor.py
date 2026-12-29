@@ -1,7 +1,6 @@
 # Standard library imports
 import asyncio
 import contextlib
-import hashlib
 import time
 from collections.abc import Mapping
 from typing import Optional
@@ -16,6 +15,7 @@ from redis.exceptions import LockNotOwnedError, RedisError
 # Local imports
 from fetchly.cache import FileIdCache
 from fetchly.cache.models import CachedItem
+from fetchly.domain.digest import url_digest
 from fetchly.domain.enums import Result
 from fetchly.extractors.errors import (
     ExtractionError,
@@ -303,4 +303,4 @@ class JobProcessor:
 
 
 def _lock_name(url: str) -> str:
-    return "fetchly:lock:" + hashlib.sha256(url.encode()).hexdigest()
+    return "fetchly:lock:" + url_digest(url)

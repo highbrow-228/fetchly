@@ -1,7 +1,6 @@
 # Standard library imports
 import asyncio
 import contextlib
-import hashlib
 import re
 import time
 from collections.abc import Sequence
@@ -19,6 +18,7 @@ from telethon.tl import types
 
 # Local imports
 from fetchly.config import Settings
+from fetchly.domain.digest import url_digest
 from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.models import MediaItem, MediaResult
 from fetchly.extractors.workspace import Workspace
@@ -99,7 +99,7 @@ class HelperBot:
         return MediaResult(
             platform=job.platform,
             # The answer does not name the post, the link itself identifies it
-            media_id="helper:" + hashlib.sha256(job.url.encode()).hexdigest(),
+            media_id="helper:" + url_digest(job.url),
             extractor=self.username,
             items=items,
             workdir=workdir,

@@ -1,6 +1,5 @@
 # Standard library imports
 import contextlib
-import hashlib
 from itertools import batched
 from typing import Any, Optional
 
@@ -20,6 +19,7 @@ from redis.exceptions import RedisError
 
 # Local imports
 from fetchly.cache.models import CachedItem
+from fetchly.domain.digest import url_digest
 from fetchly.domain.enums import MediaKind
 from fetchly.queue.models import Job
 from fetchly.ratelimit import SendLimiter
@@ -169,9 +169,7 @@ class MediaSender:
 
 
 def _progress_key(job: Job) -> str:
-    link = hashlib.sha256(job.url.encode()).hexdigest()
-
-    return f"fetchly:sent:{job.chat_id}:{job.message_id}:{link}"
+    return f"fetchly:sent:{job.chat_id}:{job.message_id}:{url_digest(job.url)}"
 
 
 def _reply_to(job: Job) -> ReplyParameters:

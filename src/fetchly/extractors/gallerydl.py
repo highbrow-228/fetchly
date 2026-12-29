@@ -1,11 +1,11 @@
 # Standard library imports
-import hashlib
 import json
 import sys
 from pathlib import Path
 from typing import Any, Optional
 
 # Local imports
+from fetchly.domain.digest import url_digest
 from fetchly.domain.enums import MediaKind, Platform
 from fetchly.extractors.caption import build_caption, from_gallery_dl
 from fetchly.extractors.config import extractors_settings
@@ -71,7 +71,7 @@ class GalleryDlExtractor:
             )
             # gallery-dl has no uniform media id
             # the link itself identifies the post
-            media_id = hashlib.sha256(url.encode()).hexdigest()[:32]
+            media_id = url_digest(url)[:32]
 
             return MediaResult(
                 platform=platform,
