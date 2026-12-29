@@ -36,10 +36,6 @@ class TelemetrySettings(BaseSettings):
             " seconds, before it calls the part unavailable"
         ),
     )
-    bearer_prefix: str = Field(
-        default="Bearer ",
-        description="Start of the Authorization header before the token",
-    )
     events_page_size: int = Field(
         default=200,
         ge=1,

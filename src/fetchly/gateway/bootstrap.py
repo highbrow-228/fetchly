@@ -14,10 +14,10 @@ from aiogram.exceptions import (
 )
 from redis.asyncio import Redis
 
-# Local imports
-from fetchly.gateway.config import gateway_settings
-
 log = structlog.stdlib.get_logger(__name__)
+
+# Redis key that says the bot has logged out of the cloud Bot API
+_LOGOUT_MARKER = "fetchly:cloud-logout-done"
 
 # The cloud could not be reached, failed itself or asked to wait
 # none of them means the bot is logged out
@@ -26,7 +26,7 @@ _NOT_ANSWERED = (TelegramNetworkError, TelegramServerError, TelegramRetryAfter)
 
 async def leave_cloud_api(token: str, redis: Redis) -> None:
     """Call logOut on the cloud Bot API once; later starts skip it."""
-    if not await redis.set(gateway_settings.logout_marker, "1", nx=True):
+    if not await redis.set(_LOGOUT_MARKER, "1", nx=True):
         return
 
     cloud = Bot(token)
@@ -36,7 +36,7 @@ async def leave_cloud_api(token: str, redis: Redis) -> None:
         log.info("cloud_api_logged_out")
     except _NOT_ANSWERED:
         # Telegram did not say yes or no, the next start tries again
-        await redis.delete(gateway_settings.logout_marker)
+        await redis.delete(_LOGOUT_MARKER)
         raise
     except TelegramAPIError as error:
         # The cloud refuses a bot that is already logged out

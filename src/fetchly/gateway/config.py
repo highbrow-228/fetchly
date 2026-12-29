@@ -37,14 +37,5 @@ class GatewaySettings(BaseSettings):
         default=24, gt=0, description="Hours the /stats command reports on"
     )
 
-    # Bootstrap
-    logout_marker: str = Field(
-        default="fetchly:cloud-logout-done",
-        min_length=1,
-        description=(
-            "Redis key that says the bot has logged out of the cloud Bot API"
-        ),
-    )
-
 
 gateway_settings = GatewaySettings()

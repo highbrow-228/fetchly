@@ -27,6 +27,10 @@ from fetchly.extractors.tool import ToolExtractor
 from fetchly.links import detect_platform
 from fetchly.platforms.registry import PROFILES
 
+# Bit of the gallery-dl exit status that means an authentication or
+# authorization error
+_EXIT_AUTH = 16
+
 
 class GalleryDlExtractor(ToolExtractor):
     name = "gallery-dl"
@@ -133,7 +137,7 @@ class GalleryDlExtractor(ToolExtractor):
         error = failure(self.name, output.returncode, output.text)
         if (
             type(error) is ExtractionFailedError
-            and output.returncode & extractors_settings.gallery_dl_exit_auth
+            and output.returncode & _EXIT_AUTH
         ):
             return LoginRequiredError(
                 self.name, error.returncode, error.detail

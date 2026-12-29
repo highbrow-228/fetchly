@@ -22,6 +22,14 @@ from fetchly.extractors.options import failure
 from fetchly.extractors.tool import ToolExtractor
 from fetchly.platforms.registry import PROFILES
 
+# File in the workdir yt-dlp prints the metadata to, one line per file
+_META_FILE = "meta.jsonl"
+_META_TEMPLATE = (
+    "after_move:%(.{id,playlist_id,duration,width,height,vcodec,"
+    "filepath,uploader,uploader_id,uploader_url,channel,channel_url,"
+    "upload_date,view_count,location,track,artist})j"
+)
+
 
 class YtDlpExtractor(ToolExtractor):
     name = "yt-dlp"
@@ -48,8 +56,8 @@ class YtDlpExtractor(ToolExtractor):
             "--max-filesize", str(options.max_bytes),
             "--match-filter",
             f"duration<=?{options.max_duration_seconds} & !is_live",
-            "--print-to-file", extractors_settings.ytdlp_meta_template,
-            str(workdir / extractors_settings.ytdlp_meta_file),
+            "--print-to-file", _META_TEMPLATE,
+            str(workdir / _META_FILE),
         ]  # fmt: skip
 
     async def _read(
@@ -59,7 +67,7 @@ class YtDlpExtractor(ToolExtractor):
         workdir: Path,
         output: ProcessOutput,
     ) -> MediaResult:
-        entries = _read_meta(workdir / extractors_settings.ytdlp_meta_file)
+        entries = _read_meta(workdir / _META_FILE)
         self._check(output, entries)
 
         return self._result(platform, entries, workdir)

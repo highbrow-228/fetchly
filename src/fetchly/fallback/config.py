@@ -68,12 +68,5 @@ class FallbackSettings(BaseSettings):
         description="Longest refusal text shown to the user, in characters",
     )
 
-    # Login
-    session_key: str = Field(
-        default="fetchly:helper:session",
-        min_length=1,
-        description="Redis key with the session of the helper account",
-    )
-
 
 fallback_settings = FallbackSettings()
